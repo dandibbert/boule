@@ -7,8 +7,9 @@ import { api, ApiError, setCsrfToken } from '../lib/api';
 export const LoginPage: React.FC<{
   initialized: boolean;
   oauthPending?: boolean;
+  approvalPending?: boolean;
   onAuthenticated: (username: string) => void;
-}> = ({ initialized, oauthPending = false, onAuthenticated }) => {
+}> = ({ initialized, oauthPending = false, approvalPending = false, onAuthenticated }) => {
   const [username, setUsername] = useState('owner');
   const [password, setPassword] = useState('');
   const [confirmPw, setConfirmPw] = useState('');
@@ -71,12 +72,14 @@ export const LoginPage: React.FC<{
             </div>
             <div className="ak-badge ak-badge-blue">RESEARCH ONLY</div>
           </div>
-          {oauthPending && (
+          {(oauthPending || approvalPending) && (
             <div
               className="ak-surface-2"
               style={{ marginTop: 12, padding: '8px 10px', fontSize: 13, borderLeft: '3px solid var(--ak-brand-yellow)' }}
             >
-              请先登录管理员账户，随后确认 Web Agent 的 OAuth 授权请求。
+              {approvalPending
+                ? '请先登录管理员账户，随后审批 Agent 的自助接入授权申请。'
+                : '请先登录管理员账户，随后确认 Web Agent 的 OAuth 授权请求。'}
             </div>
           )}
         </div>

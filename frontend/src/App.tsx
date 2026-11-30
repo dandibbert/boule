@@ -23,6 +23,8 @@ import {
 } from './lib/prefs';
 import { LoginPage } from './pages/LoginPage';
 import { OAuthConsentPage } from './pages/OAuthConsentPage';
+import { EnrollApprovePage } from './pages/EnrollApprovePage';
+import { ConnectSkillPage } from './pages/ConnectSkillPage';
 import { InboxPage } from './pages/InboxPage';
 import { BoardPage } from './pages/BoardPage';
 import { CardDetailView } from './pages/CardDetailView';
@@ -31,6 +33,11 @@ import { SettingsPage } from './pages/SettingsPage';
 import { ToastLayer, type ToastItem } from './components/ToastLayer';
 
 type NavTab = 'inbox' | 'board' | 'agents' | 'settings';
+
+function parseApproveCode(pathname: string): string | null {
+  const m = pathname.match(/^\/approve\/([A-Za-z0-9-]+)\/?$/);
+  return m ? m[1] : null;
+}
 
 export const App: React.FC = () => {
   const [authLoading, setAuthLoading] = useState(true);
@@ -41,9 +48,16 @@ export const App: React.FC = () => {
   const [uiMode, setUiMode] = useState<UiMode>(() => loadUiMode());
   const [theme, setTheme] = useState<ThemeMode>(() => loadSavedTheme() || 'dark');
   const [globalSettings, setGlobalSettings] = useState<GlobalSettings | null>(null);
+  const [pendingEnrollmentCount, setPendingEnrollmentCount] = useState(0);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [isOAuthRoute, setIsOAuthRoute] = useState<boolean>(
     () => window.location.pathname === '/oauth/authorize',
+  );
+  const [approveCode, setApproveCode] = useState<string | null>(() =>
+    parseApproveCode(window.location.pathname),
+  );
+  const [isConnectRoute, setIsConnectRoute] = useState<boolean>(
+    () => window.location.pathname === '/connect' || window.location.pathname === '/connect/',
   );
 
   const notify = useCallback((message: string, tone: 'normal' | 'gold' | 'danger' = 'normal') => {
@@ -77,8 +91,12 @@ export const App: React.FC = () => {
         if (st.authenticated && st.username) {
           setCsrfToken(st.csrf_token);
           setUsername(st.username);
-          const sRes = await api.getSettings();
+          const [sRes, enrRes] = await Promise.all([
+            api.getSettings(),
+            api.listEnrollments().catch(() => ({ enrollments: [], pending_count: 0 })),
+          ]);
           setGlobalSettings(sRes.settings);
+          setPendingEnrollmentCount(enrRes.pending_count);
           if (!loadSavedTheme()) {
             applyTheme(sRes.settings.reading_theme);
           }
@@ -95,8 +113,12 @@ export const App: React.FC = () => {
     setUsername(user);
     setInitialized(true);
     try {
-      const sRes = await api.getSettings();
+      const [sRes, enrRes] = await Promise.all([
+        api.getSettings(),
+        api.listEnrollments().catch(() => ({ enrollments: [], pending_count: 0 })),
+      ]);
       setGlobalSettings(sRes.settings);
+      setPendingEnrollmentCount(enrRes.pending_count);
       if (!loadSavedTheme()) {
         applyTheme(sRes.settings.reading_theme);
       }
@@ -114,6 +136,7 @@ export const App: React.FC = () => {
     setCsrfToken(null);
     setUsername(null);
     setSelectedCardId(null);
+    setPendingEnrollmentCount(0);
   };
 
   if (authLoading) {
@@ -124,11 +147,25 @@ export const App: React.FC = () => {
     );
   }
 
+  if (isConnectRoute) {
+    return (
+      <ConnectSkillPage
+        isAuthenticated={Boolean(username)}
+        onBack={() => {
+          window.history.replaceState({}, '', '/');
+          setIsConnectRoute(false);
+          if (username) setActiveTab('agents');
+        }}
+      />
+    );
+  }
+
   if (!username) {
     return (
       <LoginPage
         initialized={initialized}
         oauthPending={isOAuthRoute}
+        approvalPending={Boolean(approveCode)}
         onAuthenticated={(u) => void handleAuthenticated(u)}
       />
     );
@@ -145,12 +182,29 @@ export const App: React.FC = () => {
     );
   }
 
+  if (approveCode) {
+    return (
+      <EnrollApprovePage
+        userCode={approveCode}
+        onDoneToApp={(openAgents) => {
+          window.history.replaceState({}, '', '/');
+          setApproveCode(null);
+          if (openAgents) setActiveTab('agents');
+          void api
+            .listEnrollments()
+            .then((r) => setPendingEnrollmentCount(r.pending_count))
+            .catch(() => undefined);
+        }}
+      />
+    );
+  }
+
   const isIcon = uiMode === 'icon';
 
-  const navItems: { id: NavTab; idx: string; label: string; icon: React.ReactNode }[] = [
+  const navItems: { id: NavTab; idx: string; label: string; icon: React.ReactNode; badge?: number }[] = [
     { id: 'inbox', idx: '01', label: '录入', icon: <Inbox size={17} /> },
     { id: 'board', idx: '02', label: '看板', icon: <KanbanSquare size={17} /> },
-    { id: 'agents', idx: '03', label: 'Agents', icon: <Bot size={17} /> },
+    { id: 'agents', idx: '03', label: 'Agents', icon: <Bot size={17} />, badge: pendingEnrollmentCount },
     { id: 'settings', idx: '04', label: '设置', icon: <SlidersHorizontal size={17} /> },
   ];
 
@@ -181,6 +235,11 @@ export const App: React.FC = () => {
               {item.icon}
               {!isIcon && <span className="ak-tab-index">{item.idx}</span>}
               {!isIcon && <span>{item.label}</span>}
+              {item.badge && item.badge > 0 ? (
+                <span className="ak-badge ak-badge-gold" style={{ minWidth: 18, height: 18, padding: '0 5px', fontSize: 11 }}>
+                  {item.badge}
+                </span>
+              ) : null}
             </button>
           ))}
         </nav>
@@ -259,7 +318,21 @@ export const App: React.FC = () => {
             />
           ))}
 
-        {activeTab === 'agents' && <AgentsPage uiMode={uiMode} onNotify={notify} />}
+        {activeTab === 'agents' && (
+          <AgentsPage
+            uiMode={uiMode}
+            onNotify={notify}
+            onOpenConnect={() => {
+              window.history.pushState({}, '', '/connect');
+              setIsConnectRoute(true);
+            }}
+            onOpenApprove={(code) => {
+              window.history.pushState({}, '', `/approve/${code}`);
+              setApproveCode(code);
+            }}
+            onPendingCountChange={setPendingEnrollmentCount}
+          />
+        )}
 
         {activeTab === 'settings' && (
           <SettingsPage

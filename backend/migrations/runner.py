@@ -346,10 +346,34 @@ ALTER TABLE cards ADD COLUMN execution_mode TEXT NOT NULL DEFAULT 'research' CHE
 ALTER TABLE cards ADD COLUMN eligible_agent_ids_json TEXT;
 """
 
+MIGRATION_4_SQL = """
+CREATE TABLE IF NOT EXISTS agent_enrollments (
+    id TEXT PRIMARY KEY,
+    device_code_hash TEXT NOT NULL UNIQUE,
+    user_code TEXT NOT NULL UNIQUE,
+    proposed_name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    model_info TEXT NOT NULL DEFAULT '',
+    harness_info TEXT NOT NULL DEFAULT '',
+    runtime_env TEXT NOT NULL DEFAULT 'local' CHECK (runtime_env IN ('local', 'cloud')),
+    specialties_json TEXT NOT NULL DEFAULT '[]',
+    client_ip TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'denied', 'consumed', 'expired')),
+    approved_agent_id TEXT REFERENCES agents(id) ON DELETE SET NULL,
+    approved_label TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    decided_at TEXT,
+    consumed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_enrollments_status_expires ON agent_enrollments(status, expires_at);
+"""
+
 MIGRATIONS: list[tuple[int, str]] = [
     (1, MIGRATION_1_SQL),
     (2, MIGRATION_2_SQL),
     (3, MIGRATION_3_SQL),
+    (4, MIGRATION_4_SQL),
 ]
 
 

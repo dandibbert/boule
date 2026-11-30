@@ -3,8 +3,10 @@
 import React, { useEffect, useState } from 'react';
 import {
   Bot,
+  CheckCircle2,
   Cloud,
   Copy,
+  FileCode2,
   Globe,
   KeyRound,
   Laptop,
@@ -13,18 +15,26 @@ import {
   Plus,
   Power,
   RefreshCw,
+  ShieldCheck,
   ShieldOff,
+  Sparkles,
   Trash2,
+  XCircle,
 } from 'lucide-react';
-import { api, type AgentItem } from '../lib/api';
+import { api, type AgentEnrollmentItem, type AgentItem } from '../lib/api';
 import { formatTime } from '../lib/format';
 import type { UiMode } from '../lib/prefs';
+import { buildAgentConnectPrompt } from './ConnectSkillPage';
 
 export const AgentsPage: React.FC<{
   uiMode: UiMode;
   onNotify: (msg: string, tone?: 'normal' | 'gold' | 'danger') => void;
-}> = ({ uiMode, onNotify }) => {
+  onOpenConnect?: () => void;
+  onOpenApprove?: (userCode: string) => void;
+  onPendingCountChange?: (count: number) => void;
+}> = ({ uiMode, onNotify, onOpenConnect, onOpenApprove, onPendingCountChange }) => {
   const [agents, setAgents] = useState<AgentItem[]>([]);
+  const [enrollments, setEnrollments] = useState<AgentEnrollmentItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(false);
   const [name, setName] = useState('');
@@ -41,8 +51,10 @@ export const AgentsPage: React.FC<{
   const load = async () => {
     setLoading(true);
     try {
-      const res = await api.listAgents();
+      const [res, enrRes] = await Promise.all([api.listAgents(), api.listEnrollments()]);
       setAgents(res.agents);
+      setEnrollments(enrRes.enrollments);
+      onPendingCountChange?.(enrRes.pending_count);
     } catch (e) {
       onNotify(e instanceof Error ? e.message : '加载 Agent 列表失败', 'danger');
     } finally {
@@ -147,15 +159,40 @@ export const AgentsPage: React.FC<{
     }
   };
 
+  const handleQuickEnrollmentDecision = async (
+    enr: AgentEnrollmentItem,
+    decision: 'approve' | 'deny',
+  ) => {
+    try {
+      await api.decideEnrollment(enr.id, {
+        decision,
+        bind_mode: decision === 'approve' ? 'new' : undefined,
+        name: decision === 'approve' ? enr.proposed_name : null,
+        runtime_env: decision === 'approve' ? enr.runtime_env : null,
+      });
+      onNotify(
+        decision === 'approve'
+          ? `已批准「${enr.proposed_name}」，Agent 将自动领取 Token`
+          : `已拒绝「${enr.proposed_name}」的接入申请`,
+        decision === 'approve' ? 'gold' : 'normal',
+      );
+      await load();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '审批操作失败', 'danger');
+    }
+  };
+
+  const pendingEnrollments = enrollments.filter((e) => e.status === 'pending');
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      {/* Header + Web Agent OAuth 2.1 Discovery Strip */}
+      {/* Header + One-Click Skill Onboarding & OAuth 2.1 Discovery Strip */}
       <div className="ak-panel ak-plate" style={{ padding: '14px 18px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <Bot size={20} color="var(--ak-primary)" />
           <div>
             <div style={{ fontSize: 17, fontWeight: 700 }}>Agent 管理</div>
-            <div className="t-caption">支持 CLI Bearer Token 与 Web Agent OAuth 2.1 (PKCE + 动态客户端注册)</div>
+            <div className="t-caption">支持在线 /skill.md 自助申请授权、Web Agent OAuth 2.1 与手动 Bearer Token</div>
           </div>
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -175,14 +212,110 @@ export const AgentsPage: React.FC<{
               <Copy size={11} />
             </button>
           </div>
+          <button
+            type="button"
+            className="ak-btn ak-btn-compact-primary"
+            title="一键复制发给 Agent 的接入指令（含 /skill.md 地址，Agent 可自动配置并申请授权）"
+            onClick={async () => {
+              await navigator.clipboard.writeText(buildAgentConnectPrompt(window.location.origin));
+              onNotify('已复制发给 Agent 的接入指令（直接粘贴给任意 Agent 即可）', 'gold');
+            }}
+          >
+            <Sparkles size={13} /> {!isIcon ? '复制给 Agent 指令' : '接入指令'}
+          </button>
+          {onOpenConnect && (
+            <button
+              type="button"
+              className="ak-btn ak-btn-compact"
+              title="打开在线 Skill 接入引导页 (/connect)"
+              onClick={onOpenConnect}
+            >
+              <FileCode2 size={13} /> {!isIcon ? 'Skill 页' : 'Skill'}
+            </button>
+          )}
           <button type="button" className="ak-btn ak-btn-compact" title="刷新" onClick={() => void load()}>
             <RefreshCw size={13} /> {!isIcon && '刷新'}
           </button>
-          <button type="button" className="ak-btn ak-btn-compact-confirm" title="新建 Agent" onClick={() => setShowCreate((v) => !v)}>
-            <Plus size={14} /> {!isIcon ? '添加 Agent' : '添加'}
+          <button type="button" className="ak-btn ak-btn-compact-confirm" title="手动新建 Agent" onClick={() => setShowCreate((v) => !v)}>
+            <Plus size={14} /> {!isIcon ? '手动添加' : '添加'}
           </button>
         </div>
       </div>
+
+      {/* Pending Self-Enrollment Requests */}
+      {pendingEnrollments.length > 0 && (
+        <div
+          className="ak-panel"
+          style={{ borderTop: '4px solid var(--ak-confirm-gold)', display: 'flex', flexDirection: 'column', gap: 10 }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <ShieldCheck size={16} color="var(--ak-confirm-gold)" />
+              <span style={{ fontWeight: 700 }}>待审批的 Agent 自助接入申请 ({pendingEnrollments.length})</span>
+            </div>
+            <span className="t-caption">批准后 Agent 会自动领到一次性 Token，无需手动复制</span>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {pendingEnrollments.map((enr) => (
+              <div
+                key={enr.id}
+                className="ak-panel-deep"
+                style={{
+                  padding: '10px 12px',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: 10,
+                }}
+              >
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span className="ak-badge ak-badge-gold t-mono">{enr.user_code}</span>
+                    <span style={{ fontWeight: 700, fontSize: 14 }}>{enr.proposed_name}</span>
+                    <span className={`ak-badge ${enr.runtime_env === 'cloud' ? 'ak-badge-gold' : 'ak-badge-blue'}`}>
+                      {enr.runtime_env === 'cloud' ? <Cloud size={11} /> : <Laptop size={11} />}
+                      {enr.runtime_env.toUpperCase()}
+                    </span>
+                  </div>
+                  <div className="t-caption">
+                    {enr.harness_info || 'CLI Agent'} · {enr.model_info || 'Model 未上报'}
+                    {enr.description ? ` · ${enr.description}` : ''} · 过期 {formatTime(enr.expires_at)}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {onOpenApprove && (
+                    <button
+                      type="button"
+                      className="ak-btn ak-btn-black"
+                      style={{ height: 28, fontSize: 12 }}
+                      onClick={() => onOpenApprove(enr.user_code)}
+                    >
+                      详细配置
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="ak-btn ak-btn-black"
+                    style={{ height: 28, fontSize: 12 }}
+                    onClick={() => void handleQuickEnrollmentDecision(enr, 'deny')}
+                  >
+                    <XCircle size={13} /> 拒绝
+                  </button>
+                  <button
+                    type="button"
+                    className="ak-btn ak-btn-compact-confirm"
+                    style={{ height: 28, fontSize: 12 }}
+                    onClick={() => void handleQuickEnrollmentDecision(enr, 'approve')}
+                  >
+                    <CheckCircle2 size={13} /> 直接批准
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* One-time Token Reveal Banner */}
       {freshToken && (

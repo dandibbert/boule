@@ -333,6 +333,25 @@ export interface UploadedAsset {
   markdown: string;
 }
 
+export interface AgentEnrollmentItem {
+  id: string;
+  user_code: string;
+  proposed_name: string;
+  description: string;
+  model_info: string;
+  harness_info: string;
+  runtime_env: 'local' | 'cloud';
+  specialties: string[];
+  client_ip: string;
+  status: 'pending' | 'approved' | 'denied' | 'consumed' | 'expired';
+  approved_agent_id: string | null;
+  approved_agent_name: string | null;
+  created_at: string;
+  expires_at: string;
+  decided_at: string | null;
+  consumed_at: string | null;
+}
+
 export const api = {
   // Auth
   authStatus: () => request<AuthStatus>('/api/auth/status'),
@@ -613,4 +632,29 @@ export const api = {
     }),
   revokeOAuthToken: (tokenId: string) =>
     request<{ ok: boolean }>(`/api/owner/oauth-tokens/${tokenId}`, { method: 'DELETE' }),
+
+  // Agent Self-Enrollment & Hosted Skill
+  listEnrollments: () =>
+    request<{ enrollments: AgentEnrollmentItem[]; pending_count: number }>('/api/owner/enrollments'),
+  getEnrollmentByCode: (userCode: string) =>
+    request<{ enrollment: AgentEnrollmentItem }>(`/api/owner/enrollments/by-code/${encodeURIComponent(userCode)}`),
+  decideEnrollment: (
+    enrollmentId: string,
+    payload: {
+      decision: 'approve' | 'deny';
+      bind_mode?: 'new' | 'existing';
+      agent_id?: string | null;
+      name?: string | null;
+      runtime_env?: 'local' | 'cloud' | null;
+    },
+  ) =>
+    request<{ enrollment: AgentEnrollmentItem }>(`/api/owner/enrollments/${enrollmentId}/decision`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  fetchSkillMarkdown: async () => {
+    const res = await fetch('/skill.md', { cache: 'no-cache' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.text();
+  },
 };

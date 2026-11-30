@@ -20,6 +20,7 @@ from backend.migrations.runner import run_migrations
 from backend.routers import (
     agent_api,
     assets_api,
+    enrollment_api,
     oauth_api,
     owner_agents,
     owner_auth,
@@ -99,6 +100,7 @@ def create_app(config: Settings | None = None) -> FastAPI:
     app.include_router(agent_api.router)
     app.include_router(assets_api.router)
     app.include_router(oauth_api.router)
+    app.include_router(enrollment_api.router)
 
     # Register Stateless Streamable HTTP MCP at /mcp and /mcp/ with zero 307 redirect friction
     app.router.routes.append(
