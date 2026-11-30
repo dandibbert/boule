@@ -3,9 +3,11 @@
 import React, { useEffect, useState } from 'react';
 import {
   Bot,
+  Cloud,
   Copy,
   Globe,
   KeyRound,
+  Laptop,
   Lock,
   MessageSquare,
   Plus,
@@ -29,6 +31,7 @@ export const AgentsPage: React.FC<{
   const [description, setDescription] = useState('');
   const [modelInfo, setModelInfo] = useState('');
   const [harnessInfo, setHarnessInfo] = useState('');
+  const [runtimeEnv, setRuntimeEnv] = useState<'local' | 'cloud'>('local');
   const [specialties, setSpecialties] = useState('');
   const [freshToken, setFreshToken] = useState<{ agentName: string; token: string } | null>(null);
 
@@ -60,6 +63,7 @@ export const AgentsPage: React.FC<{
         description: description.trim(),
         model_info: modelInfo.trim(),
         harness_info: harnessInfo.trim(),
+        runtime_env: runtimeEnv,
         specialties: specialties
           .split(/[,，]/)
           .map((s) => s.trim())
@@ -72,6 +76,7 @@ export const AgentsPage: React.FC<{
       setDescription('');
       setModelInfo('');
       setHarnessInfo('');
+      setRuntimeEnv('local');
       setSpecialties('');
       setShowCreate(false);
       onNotify(`已添加 Agent「${res.agent.name}」并生成初始 Token`, 'gold');
@@ -210,10 +215,21 @@ export const AgentsPage: React.FC<{
       {showCreate && (
         <form onSubmit={handleCreate} className="ak-panel" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div className="t-label">添加新 Agent</div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 10 }}>
             <div>
               <label className="ak-field-label">名称 *</label>
               <input className="ak-input" required value={name} onChange={(e) => setName(e.target.value)} placeholder="例如: Claude-Web / Codex-CLI" />
+            </div>
+            <div>
+              <label className="ak-field-label">运行环境（用于禁止云端/本地优先过滤）</label>
+              <select
+                className="ak-select"
+                value={runtimeEnv}
+                onChange={(e) => setRuntimeEnv(e.target.value as 'local' | 'cloud')}
+              >
+                <option value="local">本地环境 (LOCAL)</option>
+                <option value="cloud">云端环境 (CLOUD)</option>
+              </select>
             </div>
             <div>
               <label className="ak-field-label">模型（可选）</label>
@@ -279,11 +295,26 @@ export const AgentsPage: React.FC<{
                 }}
               >
                 <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                     <span style={{ fontSize: 15, fontWeight: 700 }}>{ag.name}</span>
                     <span className={`ak-badge ${ag.enabled ? 'ak-badge-green' : 'ak-badge-red'}`}>
                       {ag.enabled ? 'ON' : 'OFF'}
                     </span>
+                    <button
+                      type="button"
+                      className={`ak-badge ${ag.runtime_env === 'cloud' ? 'ak-badge-violet' : 'ak-badge-blue'}`}
+                      style={{ cursor: 'pointer' }}
+                      title="点击切换本地 / 云端运行环境（影响「禁止云端」等策略标签过滤）"
+                      onClick={async () => {
+                        const nextEnv = ag.runtime_env === 'cloud' ? 'local' : 'cloud';
+                        await api.updateAgent(ag.id, { runtime_env: nextEnv });
+                        onNotify(`已将「${ag.name}」设为${nextEnv === 'cloud' ? '云端' : '本地'}环境`, 'normal');
+                        await load();
+                      }}
+                    >
+                      {ag.runtime_env === 'cloud' ? <Cloud size={11} /> : <Laptop size={11} />}
+                      {ag.runtime_env === 'cloud' ? 'CLOUD' : 'LOCAL'}
+                    </button>
                   </div>
                   <div className="t-caption" style={{ marginTop: 2 }}>
                     最近访问: {formatTime(ag.last_seen_at)}

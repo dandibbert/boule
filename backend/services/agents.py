@@ -73,6 +73,7 @@ def _serialize_agent(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, An
         "description": row["description"],
         "model_info": row["model_info"],
         "harness_info": row["harness_info"],
+        "runtime_env": row["runtime_env"] if "runtime_env" in row.keys() else "local",
         "specialties": json.loads(row["specialties_json"] or "[]"),
         "enabled": bool(row["enabled"]),
         "last_seen_at": row["last_seen_at"],
@@ -105,11 +106,14 @@ def create_agent(
     model_info: str = "",
     harness_info: str = "",
     specialties: list[str] | None = None,
+    runtime_env: str = "local",
     issue_initial_token: bool = True,
 ) -> dict[str, Any]:
     name = (name or "").strip()
     if not name:
         raise validation_error("Agent name is required")
+    if runtime_env not in ("local", "cloud"):
+        raise validation_error("runtime_env must be 'local' or 'cloud'")
     agent_id = new_id("agt")
     now = utc_now_iso()
     specs = [s.strip() for s in (specialties or []) if s and s.strip()]
@@ -120,10 +124,10 @@ def create_agent(
         conn.execute(
             """
             INSERT INTO agents (
-                id, name, description, model_info, harness_info,
+                id, name, description, model_info, harness_info, runtime_env,
                 specialties_json, enabled, created_at, updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
             """,
             (
                 agent_id,
@@ -131,6 +135,7 @@ def create_agent(
                 description.strip(),
                 model_info.strip(),
                 harness_info.strip(),
+                runtime_env,
                 json.dumps(specs, ensure_ascii=False),
                 now,
                 now,
@@ -147,7 +152,7 @@ def create_agent(
                 (cred_id, agent_id, tok_hash, tok_prefix, now),
             )
             issued_token = raw_tok
-        record_audit(conn, "owner", "owner", "create_agent", "agent", agent_id, {"name": name})
+        record_audit(conn, "owner", "owner", "create_agent", "agent", agent_id, {"name": name, "runtime_env": runtime_env})
         row = conn.execute("SELECT * FROM agents WHERE id = ?", (agent_id,)).fetchone()
         result = _serialize_agent(conn, row)
 
@@ -165,6 +170,7 @@ def update_agent(
     description: str | None = None,
     model_info: str | None = None,
     harness_info: str | None = None,
+    runtime_env: str | None = None,
     specialties: list[str] | None = None,
     enabled: bool | None = None,
 ) -> dict[str, Any]:
@@ -180,6 +186,9 @@ def update_agent(
         new_desc = description.strip() if description is not None else row["description"]
         new_model = model_info.strip() if model_info is not None else row["model_info"]
         new_harness = harness_info.strip() if harness_info is not None else row["harness_info"]
+        new_env = row["runtime_env"] if runtime_env is None else runtime_env
+        if new_env not in ("local", "cloud"):
+            raise validation_error("runtime_env must be 'local' or 'cloud'")
         new_specs = (
             json.dumps([s.strip() for s in specialties if s and s.strip()], ensure_ascii=False)
             if specialties is not None
@@ -190,11 +199,11 @@ def update_agent(
         conn.execute(
             """
             UPDATE agents
-            SET name = ?, description = ?, model_info = ?, harness_info = ?,
+            SET name = ?, description = ?, model_info = ?, harness_info = ?, runtime_env = ?,
                 specialties_json = ?, enabled = ?, updated_at = ?
             WHERE id = ?
             """,
-            (new_name, new_desc, new_model, new_harness, new_specs, new_enabled, now, agent_id),
+            (new_name, new_desc, new_model, new_harness, new_env, new_specs, new_enabled, now, agent_id),
         )
 
         # §3.4 & Errata E2: Disabling an agent MUST hard-invalidate all its claimed leases!

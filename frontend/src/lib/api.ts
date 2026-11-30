@@ -79,10 +79,21 @@ export interface ActiveResearcher {
   lease_expires_at: string;
 }
 
+export interface PolicyTagConfig {
+  tag: string;
+  label: string;
+  description: string;
+  exclude_envs: ('local' | 'cloud')[];
+  directive: string;
+  tone: 'blue' | 'gold' | 'orange' | 'danger' | 'violet' | 'green';
+}
+
 export interface CardSummary {
   id: string;
   title: string;
   card_type: 'unclassified' | 'question' | 'requirement' | 'idea';
+  execution_mode: 'research' | 'task';
+  eligible_agent_ids: string[];
   tags: string[];
   priority: 'low' | 'medium' | 'high' | 'critical' | null;
   auto_research_enabled: boolean;
@@ -255,6 +266,7 @@ export interface AgentItem {
   description: string;
   model_info: string;
   harness_info: string;
+  runtime_env: 'local' | 'cloud';
   specialties: string[];
   enabled: boolean;
   last_seen_at: string | null;
@@ -307,6 +319,7 @@ export interface GlobalSettings {
     include_sources: boolean;
     show_brand: boolean;
   };
+  policy_tags?: PolicyTagConfig[];
 }
 
 export interface UploadedAsset {
@@ -350,6 +363,8 @@ export const api = {
     title?: string;
     content?: string;
     card_type?: string;
+    execution_mode?: 'research' | 'task';
+    eligible_agent_ids?: string[];
     tags?: string[];
     priority?: string | null;
     auto_research_enabled?: boolean;
@@ -482,6 +497,7 @@ export const api = {
     description?: string;
     model_info?: string;
     harness_info?: string;
+    runtime_env?: 'local' | 'cloud';
     specialties?: string[];
   }) =>
     request<{ agent: AgentItem }>('/api/owner/agents', {

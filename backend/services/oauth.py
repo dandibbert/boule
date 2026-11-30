@@ -200,6 +200,7 @@ def approve_authorization(
             name=new_agent_name.strip(),
             description=f"Web Agent authorized via OAuth ({validated['client_name']})",
             harness_info=validated["client_name"],
+            runtime_env="cloud",
             issue_initial_token=False,
         )
         target_agent_id = created["id"]

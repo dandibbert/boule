@@ -90,6 +90,41 @@ def update_settings(updates: dict[str, Any]) -> dict[str, Any]:
             if not isinstance(ep, dict):
                 raise validation_error("export_prefs must be an object")
 
+        if "policy_tags" in updates:
+            ptags = updates["policy_tags"]
+            if not isinstance(ptags, list):
+                raise validation_error("policy_tags must be a list")
+            cleaned_ptags: list[dict[str, Any]] = []
+            seen_tags: set[str] = set()
+            for item in ptags:
+                if not isinstance(item, dict):
+                    raise validation_error("Each policy_tag entry must be an object")
+                tag_key = str(item.get("tag") or "").strip().lower()
+                label = str(item.get("label") or "").strip()
+                directive = str(item.get("directive") or "").strip()
+                if not tag_key or not label:
+                    raise validation_error("Each policy_tag requires non-empty 'tag' and 'label'")
+                if tag_key in seen_tags:
+                    raise validation_error(f"Duplicate policy_tag: {tag_key}")
+                seen_tags.add(tag_key)
+                raw_excl = item.get("exclude_envs") or []
+                if not isinstance(raw_excl, list) or any(e not in ("local", "cloud") for e in raw_excl):
+                    raise validation_error("exclude_envs must be a list containing only 'local' or 'cloud'")
+                tone = str(item.get("tone") or "blue")
+                if tone not in ("blue", "gold", "orange", "danger", "violet", "green"):
+                    tone = "blue"
+                cleaned_ptags.append(
+                    {
+                        "tag": tag_key,
+                        "label": label,
+                        "description": str(item.get("description") or "").strip(),
+                        "exclude_envs": list(dict.fromkeys(raw_excl)),
+                        "directive": directive,
+                        "tone": tone,
+                    }
+                )
+            updates = {**updates, "policy_tags": cleaned_ptags}
+
         now = utc_now_iso()
         changed: dict[str, Any] = {}
         for k, v in updates.items():

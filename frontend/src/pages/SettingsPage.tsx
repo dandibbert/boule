@@ -7,12 +7,14 @@ import {
   HardDrive,
   KeyRound,
   LayoutGrid,
+  Plus,
   Save,
   SlidersHorizontal,
+  Tag,
   Trash2,
   Type,
 } from 'lucide-react';
-import { api, type GlobalSettings } from '../lib/api';
+import { api, type GlobalSettings, type PolicyTagConfig } from '../lib/api';
 import { formatBytes, formatTime } from '../lib/format';
 import { loadInboxMode, saveInboxMode, type InboxMode, type UiMode } from '../lib/prefs';
 
@@ -41,6 +43,10 @@ export const SettingsPage: React.FC<{
   >([]);
   const [newShortcutLabel, setNewShortcutLabel] = useState('iOS Shortcut');
   const [freshShortcutToken, setFreshShortcutToken] = useState<string | null>(null);
+  const [newPtTag, setNewPtTag] = useState('');
+  const [newPtLabel, setNewPtLabel] = useState('');
+  const [newPtExcl, setNewPtExcl] = useState<'' | 'cloud' | 'local'>('');
+  const [newPtDirective, setNewPtDirective] = useState('');
   const [saving, setSaving] = useState(false);
 
   const load = async () => {
@@ -454,6 +460,125 @@ export const SettingsPage: React.FC<{
               </div>
             ))}
           </div>
+        </div>
+      </div>
+
+      {/* Customizable Policy Tags & Auto-Injected Agent Directives */}
+      <div className="ak-panel" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+          <span className="t-label">
+            <Tag size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} />
+            任务策略标签与自动注入指令（勾选标签即生效，改完记得点击右上角「保存设置」）
+          </span>
+          <span className="t-caption">共 {(settings.policy_tags || []).length} 条规则</span>
+        </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {(settings.policy_tags || []).map((pt: PolicyTagConfig, idx: number) => (
+            <div key={pt.tag} className="ak-panel-deep" style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span className={`ak-badge ${pt.tone === 'danger' ? 'ak-badge-red' : `ak-badge-${pt.tone}`}`}>
+                    {pt.label}
+                  </span>
+                  <span className="t-mono t-caption">#{pt.tag}</span>
+                  {pt.exclude_envs.length > 0 && (
+                    <span className="ak-badge ak-badge-red">排除: {pt.exclude_envs.join(', ')}</span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="ak-btn ak-btn-black"
+                  style={{ height: 24, fontSize: 11 }}
+                  title="删除此策略标签"
+                  onClick={() =>
+                    setSettings({
+                      ...settings,
+                      policy_tags: (settings.policy_tags || []).filter((_, i) => i !== idx),
+                    })
+                  }
+                >
+                  <Trash2 size={11} />
+                </button>
+              </div>
+              <input
+                className="ak-input"
+                style={{ fontSize: 12, height: 32 }}
+                value={pt.directive}
+                onChange={(e) => {
+                  const copy = [...(settings.policy_tags || [])];
+                  copy[idx] = { ...copy[idx], directive: e.target.value };
+                  setSettings({ ...settings, policy_tags: copy });
+                }}
+                placeholder="自动注入到 Agent 上下文 instructions 中的约束指令..."
+              />
+            </div>
+          ))}
+        </div>
+
+        <div className="ak-surface-2" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+          <input
+            className="ak-input"
+            style={{ flex: '1 1 120px', maxWidth: 160 }}
+            value={newPtTag}
+            onChange={(e) => setNewPtTag(e.target.value)}
+            placeholder="tag 英文标识"
+          />
+          <input
+            className="ak-input"
+            style={{ flex: '1 1 120px', maxWidth: 160 }}
+            value={newPtLabel}
+            onChange={(e) => setNewPtLabel(e.target.value)}
+            placeholder="显示名称"
+          />
+          <select
+            className="ak-select"
+            style={{ flex: '0 1 125px' }}
+            value={newPtExcl}
+            onChange={(e) => setNewPtExcl(e.target.value as '' | 'cloud' | 'local')}
+          >
+            <option value="">不限环境</option>
+            <option value="cloud">禁止云端</option>
+            <option value="local">禁止本地</option>
+          </select>
+          <input
+            className="ak-input"
+            style={{ flex: '3 1 240px' }}
+            value={newPtDirective}
+            onChange={(e) => setNewPtDirective(e.target.value)}
+            placeholder="自动注入给 Agent 的指令文本，例如：完成后删除本地临时文件..."
+          />
+          <button
+            type="button"
+            className="ak-btn ak-btn-compact-primary"
+            onClick={() => {
+              const t = newPtTag.trim().toLowerCase().replace(/\s+/g, '-');
+              const l = newPtLabel.trim();
+              if (!t || !l) {
+                onNotify('请填写 tag 标识与显示名称', 'danger');
+                return;
+              }
+              const nextList: PolicyTagConfig[] = [
+                ...(settings.policy_tags || []),
+                {
+                  tag: t,
+                  label: l,
+                  description: l,
+                  exclude_envs: newPtExcl ? [newPtExcl] : [],
+                  directive: newPtDirective.trim(),
+                  tone: newPtExcl === 'cloud' ? 'danger' : 'blue',
+                },
+              ];
+              setSettings({ ...settings, policy_tags: nextList });
+              setNewPtTag('');
+              setNewPtLabel('');
+              setNewPtExcl('');
+              setNewPtDirective('');
+              onNotify('已添加策略标签，点击右上角「保存设置」生效', 'normal');
+            }}
+          >
+            <Plus size={13} /> 新增
+          </button>
         </div>
       </div>
     </div>

@@ -16,8 +16,9 @@ import {
   Scale,
   Search,
   Users,
+  Wrench,
 } from 'lucide-react';
-import { api, ApiError, type CardSummary } from '../lib/api';
+import { api, ApiError, type CardSummary, type PolicyTagConfig } from '../lib/api';
 import { CARD_TYPE_LABELS, formatRemainingMinutes, PRIORITY_META, SWIMLANES } from '../lib/format';
 import type { UiMode } from '../lib/prefs';
 import { PreemptionDialog, type PreemptionPromptState } from '../components/PreemptionDialog';
@@ -33,9 +34,10 @@ const LANE_ICONS: Record<string, React.ReactNode> = {
 
 export const BoardPage: React.FC<{
   uiMode: UiMode;
+  policyTags?: PolicyTagConfig[];
   onOpenCard: (cardId: string) => void;
   onNotify: (msg: string, tone?: 'normal' | 'gold' | 'danger') => void;
-}> = ({ uiMode, onOpenCard, onNotify }) => {
+}> = ({ uiMode, policyTags = [], onOpenCard, onNotify }) => {
   const [cards, setCards] = useState<CardSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -268,6 +270,16 @@ export const BoardPage: React.FC<{
                       >
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                           <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
+                            {card.execution_mode === 'task' && (
+                              <span className="ak-badge ak-badge-gold" title="非 Spec 执行任务">
+                                <Wrench size={11} /> TASK
+                              </span>
+                            )}
+                            {card.eligible_agent_ids && card.eligible_agent_ids.length > 0 && (
+                              <span className="ak-badge ak-badge-violet" title={`定向候选池: ${card.eligible_agent_ids.length} 个 Agent`}>
+                                <Users size={11} /> {card.eligible_agent_ids.length}
+                              </span>
+                            )}
                             {!isIcon && <span className="ak-badge">{CARD_TYPE_LABELS[card.card_type]}</span>}
                             {pri && (
                               <span className="ak-badge" style={{ color: pri.color, borderColor: pri.color }}>
@@ -283,10 +295,10 @@ export const BoardPage: React.FC<{
                             {card.auto_research_paused_hint && (
                               <span
                                 className="ak-badge ak-badge-orange"
-                                title="自动研究已关闭，不会自动生成可认领工作项"
+                                title="自动派发已关闭，不会自动生成可认领工作项"
                               >
                                 <PauseCircle size={11} />
-                                {!isIcon ? '自动研究已关闭' : '暂停'}
+                                {!isIcon ? '自动派发已关闭' : '暂停'}
                               </span>
                             )}
                           </div>
@@ -302,11 +314,23 @@ export const BoardPage: React.FC<{
 
                         {card.tags.length > 0 && (
                           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-                            {card.tags.slice(0, isIcon ? 3 : 4).map((t) => (
-                              <span key={t} className="ak-badge">
-                                #{t}
-                              </span>
-                            ))}
+                            {card.tags.slice(0, isIcon ? 4 : 5).map((t) => {
+                              const pt = policyTags.find((p) => p.tag === t.toLowerCase());
+                              const toneCls = pt
+                                ? pt.tone === 'danger'
+                                  ? 'ak-badge-red'
+                                  : `ak-badge-${pt.tone}`
+                                : '';
+                              return (
+                                <span
+                                  key={t}
+                                  className={`ak-badge ${toneCls}`}
+                                  title={pt ? `${pt.label}: ${pt.directive}` : `#${t}`}
+                                >
+                                  {pt ? pt.label : `#${t}`}
+                                </span>
+                              );
+                            })}
                           </div>
                         )}
 

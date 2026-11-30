@@ -231,6 +231,7 @@ export const App: React.FC = () => {
         {activeTab === 'inbox' && (
           <InboxPage
             uiMode={uiMode}
+            policyTags={globalSettings?.policy_tags || []}
             onOpenCard={(id) => {
               setSelectedCardId(id);
               setActiveTab('board');
@@ -244,12 +245,18 @@ export const App: React.FC = () => {
             <CardDetailView
               cardId={selectedCardId}
               uiMode={uiMode}
+              policyTags={globalSettings?.policy_tags || []}
               exportPrefs={globalSettings?.export_prefs}
               onBack={() => setSelectedCardId(null)}
               onNotify={notify}
             />
           ) : (
-            <BoardPage uiMode={uiMode} onOpenCard={(id) => setSelectedCardId(id)} onNotify={notify} />
+            <BoardPage
+              uiMode={uiMode}
+              policyTags={globalSettings?.policy_tags || []}
+              onOpenCard={(id) => setSelectedCardId(id)}
+              onNotify={notify}
+            />
           ))}
 
         {activeTab === 'agents' && <AgentsPage uiMode={uiMode} onNotify={notify} />}

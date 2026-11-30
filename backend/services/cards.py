@@ -169,10 +169,17 @@ def _serialize_card_summary(
         else 0
     )
     computed = compute_card_swimlane_and_badges(conn, card, now)
+    eligible_ids: list[str] = (
+        json.loads(card["eligible_agent_ids_json"])
+        if ("eligible_agent_ids_json" in card.keys() and card["eligible_agent_ids_json"])
+        else []
+    )
     return {
         "id": card["id"],
         "title": card["title"],
         "card_type": card["card_type"],
+        "execution_mode": card["execution_mode"] if "execution_mode" in card.keys() else "research",
+        "eligible_agent_ids": eligible_ids,
         "tags": json.loads(card["tags_json"] or "[]"),
         "priority": card["priority"],
         "auto_research_enabled": bool(card["auto_research_enabled"]),
@@ -200,6 +207,8 @@ def create_card(
     content: str = "",
     title: str = "",
     card_type: str = "unclassified",
+    execution_mode: str = "research",
+    eligible_agent_ids: list[str] | None = None,
     tags: list[str] | None = None,
     priority: str | None = None,
     auto_research_enabled: bool = True,
@@ -216,6 +225,8 @@ def create_card(
 
     if card_type not in VALID_CARD_TYPES:
         raise validation_error(f"Invalid card_type: {card_type}")
+    if execution_mode not in ("research", "task"):
+        raise validation_error("execution_mode must be 'research' or 'task'")
     if priority not in VALID_PRIORITIES:
         raise validation_error(f"Invalid priority: {priority}")
     if auto_review_limit_override is not None:
@@ -227,6 +238,9 @@ def create_card(
             raise validation_error("auto_review_limit_override must be null, -1 (unlimited), or >= 1")
 
     norm_tags = [t.strip() for t in (tags or []) if t and t.strip()]
+    norm_pool = list(dict.fromkeys([a.strip() for a in (eligible_agent_ids or []) if a and a.strip()]))
+    pool_json = json.dumps(norm_pool, ensure_ascii=False) if norm_pool else None
+
     card_id = new_id("crd")
     rev_id = new_id("rev")
     now = utc_now_iso()
@@ -235,16 +249,18 @@ def create_card(
         conn.execute(
             """
             INSERT INTO cards (
-                id, title, current_revision_id, card_type, tags_json, priority,
-                auto_research_enabled, auto_review_limit_override, force_second_opinion_override,
-                archived, created_at, updated_at
+                id, title, current_revision_id, card_type, execution_mode, eligible_agent_ids_json,
+                tags_json, priority, auto_research_enabled, auto_review_limit_override,
+                force_second_opinion_override, archived, created_at, updated_at
             )
-            VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+            VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
             """,
             (
                 card_id,
                 (title or "").strip(),
                 card_type,
+                execution_mode,
+                pool_json,
                 json.dumps(norm_tags, ensure_ascii=False),
                 priority,
                 1 if auto_research_enabled else 0,
@@ -545,6 +561,8 @@ def update_card(
     title: str | None = None,
     content: str | None = None,
     card_type: str | None = None,
+    execution_mode: str | None = None,
+    eligible_agent_ids: list[str] | None = None,
     tags: list[str] | None = None,
     priority: str | None = "__UNSET__",
     auto_review_limit_override: int | None = "__UNSET__",  # type: ignore[assignment]
@@ -562,6 +580,14 @@ def update_card(
         new_type = card["card_type"] if card_type is None else card_type
         if new_type not in VALID_CARD_TYPES:
             raise validation_error(f"Invalid card_type: {new_type}")
+        new_exec_mode = card["execution_mode"] if execution_mode is None else execution_mode
+        if new_exec_mode not in ("research", "task"):
+            raise validation_error("execution_mode must be 'research' or 'task'")
+        if eligible_agent_ids is None:
+            new_pool_json = card["eligible_agent_ids_json"]
+        else:
+            cleaned_pool = list(dict.fromkeys([a.strip() for a in eligible_agent_ids if a and a.strip()]))
+            new_pool_json = json.dumps(cleaned_pool, ensure_ascii=False) if cleaned_pool else None
 
         new_tags_json = (
             card["tags_json"]
@@ -613,7 +639,8 @@ def update_card(
         conn.execute(
             """
             UPDATE cards
-            SET title = ?, current_revision_id = ?, card_type = ?, tags_json = ?,
+            SET title = ?, current_revision_id = ?, card_type = ?, execution_mode = ?,
+                eligible_agent_ids_json = ?, tags_json = ?,
                 priority = ?, auto_review_limit_override = ?, force_second_opinion_override = ?,
                 updated_at = ?
             WHERE id = ?
@@ -622,6 +649,8 @@ def update_card(
                 new_title,
                 new_rev_id,
                 new_type,
+                new_exec_mode,
+                new_pool_json,
                 new_tags_json,
                 new_priority,
                 new_limit_ov,

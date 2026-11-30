@@ -12,8 +12,10 @@ import {
   Repeat,
   RotateCcw,
   Send,
+  Users,
+  Wrench,
 } from 'lucide-react';
-import { api, type CardSummary } from '../lib/api';
+import { api, type AgentItem, type CardSummary, type PolicyTagConfig } from '../lib/api';
 import { clearDraft, extractAssetIds, loadDraft, saveDraft } from '../lib/drafts';
 import { CARD_TYPE_LABELS, formatTime, SWIMLANES } from '../lib/format';
 import { loadInboxMode, saveInboxMode, type InboxMode, type UiMode } from '../lib/prefs';
@@ -23,13 +25,18 @@ const DRAFT_KEY = 'inbox_primary';
 
 export const InboxPage: React.FC<{
   uiMode: UiMode;
+  policyTags?: PolicyTagConfig[];
   onOpenCard: (cardId: string) => void;
   onNotify: (msg: string, tone?: 'normal' | 'gold' | 'danger') => void;
-}> = ({ uiMode, onOpenCard, onNotify }) => {
+}> = ({ uiMode, policyTags = [], onOpenCard, onNotify }) => {
   const [inboxMode, setInboxMode] = useState<InboxMode>(() => loadInboxMode());
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [cardType, setCardType] = useState<'unclassified' | 'question' | 'requirement' | 'idea'>('unclassified');
+  const [executionMode, setExecutionMode] = useState<'research' | 'task'>('research');
+  const [selectedPolicyTags, setSelectedPolicyTags] = useState<string[]>([]);
+  const [eligibleAgentIds, setEligibleAgentIds] = useState<string[]>([]);
+  const [agents, setAgents] = useState<AgentItem[]>([]);
   const [tagInput, setTagInput] = useState('');
   const [priority, setPriority] = useState<string>('');
   const [autoResearch, setAutoResearch] = useState(true);
@@ -50,10 +57,25 @@ export const InboxPage: React.FC<{
     saveInboxMode(next);
   };
 
+  const togglePolicyTag = (tag: string) => {
+    setSelectedPolicyTags((prev) => {
+      const exists = prev.includes(tag);
+      const next = exists ? prev.filter((t) => t !== tag) : [...prev, tag];
+      if (!exists && tag === 'code-task') {
+        setExecutionMode('task');
+      }
+      return next;
+    });
+  };
+
   const refreshRecent = async () => {
     try {
-      const res = await api.listCards({ include_archived: false });
-      setRecentCards(res.cards.slice(0, 6));
+      const [cRes, aRes] = await Promise.all([
+        api.listCards({ include_archived: false }),
+        api.listAgents(),
+      ]);
+      setRecentCards(cRes.cards.slice(0, 6));
+      setAgents(aRes.agents.filter((a) => a.enabled));
     } catch {
       // ignore
     }
@@ -128,6 +150,9 @@ export const InboxPage: React.FC<{
     setTitle('');
     setContent('');
     setCardType('unclassified');
+    setExecutionMode('research');
+    setSelectedPolicyTags([]);
+    setEligibleAgentIds([]);
     setTagInput('');
     setPriority('');
     setUploadedAssets([]);
@@ -173,22 +198,28 @@ export const InboxPage: React.FC<{
 
     setSubmitting(true);
     try {
-      const tags = tagInput
-        .split(/[,，]/)
-        .map((s) => s.trim())
-        .filter(Boolean);
+      const manualTags =
+        inboxMode === 'full'
+          ? tagInput
+              .split(/[,，]/)
+              .map((s) => s.trim())
+              .filter(Boolean)
+          : [];
+      const mergedTags = Array.from(new Set([...selectedPolicyTags, ...manualTags]));
       const res = await api.createCard({
         title: inboxMode === 'full' ? title.trim() : '',
         content,
         card_type: inboxMode === 'full' ? cardType : 'unclassified',
-        tags: inboxMode === 'full' ? tags : [],
+        execution_mode: executionMode,
+        eligible_agent_ids: eligibleAgentIds,
+        tags: mergedTags,
         priority: inboxMode === 'full' ? priority || null : null,
         auto_research_enabled: autoResearch,
         attachments: allAssetIds,
       });
       await resetForm();
       await refreshRecent();
-      onNotify(autoResearch ? '卡片已创建并开启自动研究' : '卡片已存入待处理', 'gold');
+      onNotify(autoResearch ? '卡片已创建并开放认领' : '卡片已存入待处理', 'gold');
       if (!continuousMode) {
         onOpenCard(res.card.id);
       }
@@ -208,6 +239,40 @@ export const InboxPage: React.FC<{
     setUploadedAssets((prev) => prev.filter((id) => !expiredAssets.includes(id)));
     setExpiredAssets([]);
     onNotify('已移除过期附件引用', 'normal');
+  };
+
+  const renderPolicyTagStrip = () => {
+    if (policyTags.length === 0) return null;
+    return (
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+        <button
+          type="button"
+          className="ak-chip"
+          style={{ height: 26, fontSize: 12 }}
+          data-state={executionMode === 'task' ? 'selected' : 'unselected'}
+          title="切换为非 Spec 执行任务模式（如改代码、跑脚本、本地排查）"
+          onClick={() => setExecutionMode((m) => (m === 'research' ? 'task' : 'research'))}
+        >
+          <Wrench size={12} /> {executionMode === 'task' ? '执行任务' : '调研/Spec'}
+        </button>
+        {policyTags.map((pt) => {
+          const active = selectedPolicyTags.includes(pt.tag);
+          return (
+            <button
+              key={pt.tag}
+              type="button"
+              className="ak-chip"
+              style={{ height: 26, fontSize: 12 }}
+              data-state={active ? 'selected' : 'unselected'}
+              title={`${pt.description}${pt.directive ? `\n自动注入: ${pt.directive}` : ''}`}
+              onClick={() => togglePolicyTag(pt.tag)}
+            >
+              {pt.label}
+            </button>
+          );
+        })}
+      </div>
+    );
   };
 
   return (
@@ -248,7 +313,6 @@ export const InboxPage: React.FC<{
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-            {/* Simple vs Full Inbox Mode Switcher (persisted in localStorage) */}
             <button
               type="button"
               className="ak-chip"
@@ -262,7 +326,7 @@ export const InboxPage: React.FC<{
               type="button"
               className="ak-chip"
               data-state={inboxMode === 'full' ? 'selected' : 'unselected'}
-              title="完整录入：自定义标题、类型、标签、优先级与双栏预览"
+              title="完整录入：自定义标题、类型、标签、候选 Agent 池与双栏预览"
               onClick={() => switchInboxMode('full')}
             >
               <Maximize2 size={13} /> 完整
@@ -272,11 +336,11 @@ export const InboxPage: React.FC<{
               type="button"
               className="ak-chip"
               data-state={autoResearch ? 'on' : 'off'}
-              title={autoResearch ? '自动研究：开启（创建后自动生成可认领工作项）' : '自动研究：关闭（仅记录，不生成工作项）'}
+              title={autoResearch ? '自动派发：开启（创建后生成可认领工作项）' : '自动派发：关闭（仅记录，不生成工作项）'}
               onClick={() => setAutoResearch((v) => !v)}
             >
               <Bot size={13} />
-              {!isIcon && (autoResearch ? '自动研究: 开' : '自动研究: 关')}
+              {!isIcon && (autoResearch ? '自动派发: 开' : '自动派发: 关')}
             </button>
 
             {inboxMode === 'full' && (
@@ -308,7 +372,6 @@ export const InboxPage: React.FC<{
           )}
 
           {inboxMode === 'simple' ? (
-            /* SIMPLE MODE: One clean, zero-pressure input box supporting image paste/drag & Ctrl+Enter */
             <>
               <div
                 style={{
@@ -330,7 +393,7 @@ export const InboxPage: React.FC<{
                 <textarea
                   className="ak-textarea"
                   style={{
-                    minHeight: 200,
+                    minHeight: 190,
                     border: 'none',
                     fontSize: 16,
                     padding: '16px 18px',
@@ -354,10 +417,12 @@ export const InboxPage: React.FC<{
                       void handleSubmit();
                     }
                   }}
-                  placeholder="记下想法、问题或需求……支持直接粘贴截图、拖拽文件，Ctrl + Enter 提交"
+                  placeholder="记下想法、问题或待执行任务……支持粘贴截图、拖拽文件，Ctrl + Enter 提交"
                   autoFocus
                 />
               </div>
+
+              {renderPolicyTagStrip()}
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                 <div style={{ display: 'flex', gap: 6 }}>
@@ -409,7 +474,6 @@ export const InboxPage: React.FC<{
               </div>
             </>
           ) : (
-            /* FULL MODE: Customizable metadata + split Markdown editor */
             <>
               <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 2fr) minmax(130px, 1fr) minmax(130px, 1fr)', gap: 10 }}>
                 <div>
@@ -448,19 +512,54 @@ export const InboxPage: React.FC<{
               </div>
 
               <div>
-                <label className="ak-field-label">标签（逗号分隔，可选）</label>
+                <label className="ak-field-label">任务模式 & 策略标签（自动过滤环境并向 Agent 注入指令）</label>
+                {renderPolicyTagStrip()}
+              </div>
+
+              {agents.length > 0 && (
+                <div>
+                  <label className="ak-field-label">
+                    <Users size={11} style={{ verticalAlign: 'middle', marginRight: 4 }} />
+                    定向候选池（可选，勾选后仅选中的 Agent 可自由认领，先到先得；不选则不限个体）
+                  </label>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {agents.map((a) => {
+                      const sel = eligibleAgentIds.includes(a.id);
+                      return (
+                        <button
+                          key={a.id}
+                          type="button"
+                          className="ak-chip"
+                          style={{ height: 26, fontSize: 12 }}
+                          data-state={sel ? 'selected' : 'unselected'}
+                          onClick={() =>
+                            setEligibleAgentIds((prev) =>
+                              sel ? prev.filter((x) => x !== a.id) : [...prev, a.id],
+                            )
+                          }
+                        >
+                          {a.name} ({a.runtime_env === 'cloud' ? '云' : '本地'})
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label className="ak-field-label">附加普通标签（逗号分隔，可选）</label>
                 <input
                   className="ak-input"
                   value={tagInput}
                   onChange={(e) => setTagInput(e.target.value)}
-                  placeholder="例如: architecture, sqlite, mcp"
+                  placeholder="例如: architecture, sqlite, refactor"
                 />
               </div>
 
               <MarkdownEditor
                 value={content}
                 onChange={setContent}
-                minHeight={230}
+                minHeight={220}
                 expiredAssetIds={expiredAssets}
                 onAssetUploaded={(aid) => setUploadedAssets((prev) => Array.from(new Set([...prev, aid])))}
                 onSubmitShortcut={() => void handleSubmit()}

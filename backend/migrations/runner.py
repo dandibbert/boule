@@ -25,6 +25,48 @@ DEFAULT_SETTINGS: dict[str, object] = {
         "include_sources": True,
         "show_brand": False,
     },
+    "policy_tags": [
+        {
+            "tag": "no-cloud",
+            "label": "禁止云端",
+            "description": "仅限本地环境 Agent 发现与认领，云端 Agent 不可见",
+            "exclude_envs": ["cloud"],
+            "directive": "[环境约束] 本任务仅限本地环境 Agent 接收与执行，禁止云端 Agent 认领。",
+            "tone": "danger",
+        },
+        {
+            "tag": "local-preferred",
+            "label": "本地优先",
+            "description": "优先由本地 Agent 接收，云端 Agent 按自身条件自主决定跳过",
+            "exclude_envs": [],
+            "directive": "[路由偏好] 本任务优先由本地环境 Agent 处理；如果你运行在云端环境且无法访问本地代码库或工具链，请直接跳过。",
+            "tone": "blue",
+        },
+        {
+            "tag": "code-task",
+            "label": "代码/执行任务",
+            "description": "非 Spec 型执行任务（改代码、调试、运行脚本等）",
+            "exclude_envs": [],
+            "directive": "[非 Spec 执行任务] 本卡片为直接执行类任务，不限于纯调研或 Spec；请在授权范围内完成改动或操作，并在回复中清晰汇报变更文件、验证命令与结果摘要。",
+            "tone": "gold",
+        },
+        {
+            "tag": "one-off-cleanup",
+            "label": "一次性清理",
+            "description": "任务完成后自动提醒 Agent 删除本地生成的临时文件与脚本",
+            "exclude_envs": [],
+            "directive": "[一次性清理约束] 本任务为一次性执行：完成后务必删除本次在本地生成的全部临时脚本、中间产物、下载缓存与测试文件，不要在本地残留任何文件，仅将最终结果提交到 Boule。",
+            "tone": "orange",
+        },
+        {
+            "tag": "no-git-push",
+            "label": "仅改本地不推送",
+            "description": "允许本地修改与测试，但禁止 push / PR / 部署",
+            "exclude_envs": [],
+            "directive": "[仓库边界] 允许在本地修改代码并运行测试，但严禁执行 git push、创建 PR 或部署到生产环境，交由 Owner 审阅后决定。",
+            "tone": "violet",
+        },
+    ],
 }
 
 MIGRATION_1_SQL = """
@@ -298,9 +340,16 @@ CREATE TABLE IF NOT EXISTS oauth_tokens (
 CREATE INDEX IF NOT EXISTS idx_oauth_tokens_agent ON oauth_tokens(agent_id, revoked_at);
 """
 
+MIGRATION_3_SQL = """
+ALTER TABLE agents ADD COLUMN runtime_env TEXT NOT NULL DEFAULT 'local' CHECK (runtime_env IN ('local', 'cloud'));
+ALTER TABLE cards ADD COLUMN execution_mode TEXT NOT NULL DEFAULT 'research' CHECK (execution_mode IN ('research', 'task'));
+ALTER TABLE cards ADD COLUMN eligible_agent_ids_json TEXT;
+"""
+
 MIGRATIONS: list[tuple[int, str]] = [
     (1, MIGRATION_1_SQL),
     (2, MIGRATION_2_SQL),
+    (3, MIGRATION_3_SQL),
 ]
 
 

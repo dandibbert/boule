@@ -41,6 +41,41 @@ def agent_already_submitted_in_round(
     return row is not None
 
 
+def resolve_card_policy_directives(
+    conn: sqlite3.Connection,
+    card: sqlite3.Row | dict[str, Any],
+) -> tuple[set[str], list[dict[str, Any]]]:
+    """Match card tags against configured policy_tags in settings.
+
+    Returns (excluded_runtime_envs, matched_policy_entries).
+    """
+    raw_tags = json.loads(card["tags_json"] or "[]")
+    tag_set = {str(t).strip().lower() for t in raw_tags if str(t).strip()}
+    if not tag_set:
+        return set(), []
+
+    row = conn.execute("SELECT value_json FROM settings WHERE key = 'policy_tags'").fetchone()
+    if row is None:
+        return set(), []
+    configured = json.loads(row["value_json"] or "[]")
+    excluded_envs: set[str] = set()
+    matched: list[dict[str, Any]] = []
+    for entry in configured:
+        tkey = str(entry.get("tag") or "").strip().lower()
+        if tkey and tkey in tag_set:
+            for env in entry.get("exclude_envs") or []:
+                excluded_envs.add(str(env))
+            matched.append(
+                {
+                    "tag": tkey,
+                    "label": entry.get("label") or tkey,
+                    "directive": entry.get("directive") or "",
+                    "exclude_envs": list(entry.get("exclude_envs") or []),
+                }
+            )
+    return excluded_envs, matched
+
+
 def check_work_item_claimability(
     conn: sqlite3.Connection,
     wi: sqlite3.Row,
@@ -65,12 +100,25 @@ def check_work_item_claimability(
         if wi["assigned_agent_id"] != agent_id:
             return False, "NOT_FOUND"
     else:
-        # Free work item (auto research)
+        # Free work item (auto research or directed free-claim pool)
         if card["auto_research_enabled"] != 1:
             return False, "NOT_FOUND"
         eff_limit = rnd["effective_auto_review_limit"]
         if eff_limit is not None and rnd["valid_reply_count"] >= eff_limit:
             return False, "NOT_FOUND"
+        # Directed candidate pool: if Owner specified eligible_agent_ids, restrict discovery/claim
+        raw_pool = card["eligible_agent_ids_json"] if "eligible_agent_ids_json" in card.keys() else None
+        if raw_pool:
+            pool_ids = json.loads(raw_pool)
+            if pool_ids and agent_id not in pool_ids:
+                return False, "NOT_FOUND"
+        # Policy Tag environment exclusion (e.g. 'no-cloud' excludes runtime_env='cloud')
+        excluded_envs, _ = resolve_card_policy_directives(conn, card)
+        if excluded_envs:
+            ag_row = conn.execute("SELECT runtime_env FROM agents WHERE id = ?", (agent_id,)).fetchone()
+            ag_env = (ag_row["runtime_env"] if ag_row and "runtime_env" in ag_row.keys() else "local")
+            if ag_env in excluded_envs:
+                return False, "NOT_FOUND"
         if agent_already_submitted_in_round(conn, rnd["id"], agent_id):
             return False, "ALREADY_SUBMITTED"
 

@@ -5,24 +5,21 @@ description: Connect an autonomous AI Agent to Boule (IdeaBoard V1.2.1) via Stat
 
 # Boule Researcher Skill (IdeaBoard V1.2.1)
 
-Boule 是一个以人类决策为中心的个人异步 AI 调研与方案看板。Agent 只负责前期调研与起草方案/Spec，**绝不直接修改生产代码或执行施工**；最终决策权归 Owner。
+Boule 是一个以人类决策为中心的个人异步 AI 调研与任务看板。默认仅做前期调研与起草方案/Spec（不改代码）；仅当 Owner 显式将卡片设为执行任务模式（`execution_mode: "task"`）或附加 `code-task` 等执行策略标签时，Agent 才按注入指令执行并回传结果，最终决策权始终归 Owner。
 
-## 1. Research Boundaries (Mandatory)
+## 1. Execution Mode & Policy Directives (Mandatory)
 
-**Allowed:**
-- Search public documentation and external technical references.
-- Read authorized codebases, files, and historical context granted by the Owner.
-- Verify facts, analyze existing implementations, evaluate feasibility, compare trade-offs, and draft Markdown Specs with example snippets.
-- Reuse authorized persisted attachments from the original requirement or authorized historical context without re-uploading.
+Boule supports two card modes (`execution_mode`) plus Owner-configured **Policy Tags** whose directives are automatically injected into `instructions` and `policy_directives`:
 
-**Strictly Forbidden:**
-- Modifying production/business code.
-- Creating implementation branches, commits, or PRs.
-- Deploying or mutating production environments.
-- Installing unauthorized software.
-- Delegating another agent to execute implementation/deployment directly.
+- **Default (`execution_mode: "research"`):** Strictly read-only research, fact-checking, feasibility analysis, and drafting Markdown Specs/proposals. Do **NOT** modify production code, push git branches, or deploy.
+- **Explicit Task Mode (`execution_mode: "task"` or `code-task` tag):** The Owner explicitly authorized a non-Spec actionable task (e.g., local code edits, debugging, running scripts). Execute within your harness's permissions and submit a clear execution summary (changed files, verification output, and caveats).
+- **Routing & Cleanup Directives (always obey what is injected in `instructions` / `policy_directives`):**
+  - `no-cloud`: Filtered server-side so cloud agents never discover it; only local agents claim.
+  - `local-preferred`: Soft preference — if you are a cloud agent without local filesystem/toolchain access, skip the task freely.
+  - `one-off-cleanup`: Delete **all** temporary scripts, caches, and intermediate files you created locally once finished; leave nothing behind on disk and submit only the final result to Boule.
+  - `no-git-push`: Local edits and tests are allowed, but never `git push`, open a PR, or deploy.
 
-> Note: This skill is a behavioral contract, not a security sandbox. Run your agent harness with read-only permissions or sandboxing whenever possible.
+> Note: This skill is a behavioral contract, not a security sandbox. Configure your harness permissions appropriately.
 
 ## 2. Connection Setup
 

@@ -24,6 +24,8 @@ import {
   StickyNote,
   Trash2,
   Unlock,
+  Users,
+  Wrench,
   X,
 } from 'lucide-react';
 import {
@@ -32,6 +34,7 @@ import {
   type AgentItem,
   type CardDetail,
   type GlobalSettings,
+  type PolicyTagConfig,
   type ReplyItem,
 } from '../lib/api';
 import {
@@ -52,10 +55,11 @@ import { PreemptionDialog, type PreemptionPromptState } from '../components/Pree
 export const CardDetailView: React.FC<{
   cardId: string;
   uiMode: UiMode;
+  policyTags?: PolicyTagConfig[];
   exportPrefs?: GlobalSettings['export_prefs'];
   onBack: () => void;
   onNotify: (msg: string, tone?: 'normal' | 'gold' | 'danger') => void;
-}> = ({ cardId, uiMode, exportPrefs, onBack, onNotify }) => {
+}> = ({ cardId, uiMode, policyTags = [], exportPrefs, onBack, onNotify }) => {
   const [card, setCard] = useState<CardDetail | null>(null);
   const [agents, setAgents] = useState<AgentItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -65,6 +69,8 @@ export const CardDetailView: React.FC<{
   const [editTitle, setEditTitle] = useState('');
   const [editContent, setEditContent] = useState('');
   const [editType, setEditType] = useState('unclassified');
+  const [editExecMode, setEditExecMode] = useState<'research' | 'task'>('research');
+  const [editPool, setEditPool] = useState<string[]>([]);
   const [editTags, setEditTags] = useState('');
   const [editPriority, setEditPriority] = useState('');
 
@@ -179,6 +185,8 @@ export const CardDetailView: React.FC<{
     setEditTitle(card.title);
     setEditContent(card.current_content);
     setEditType(card.card_type);
+    setEditExecMode(card.execution_mode || 'research');
+    setEditPool(card.eligible_agent_ids || []);
     setEditTags(card.tags.join(', '));
     setEditPriority(card.priority || '');
     setEditingCard(true);
@@ -190,6 +198,8 @@ export const CardDetailView: React.FC<{
         title: editTitle,
         content: editContent !== card.current_content ? editContent : undefined,
         card_type: editType,
+        execution_mode: editExecMode,
+        eligible_agent_ids: editPool,
         tags: editTags
           .split(/[,，]/)
           .map((s) => s.trim())
@@ -461,6 +471,16 @@ export const CardDetailView: React.FC<{
           >
             {lane?.label || card.swimlane}
           </span>
+          {card.execution_mode === 'task' && (
+            <span className="ak-badge ak-badge-gold">
+              <Wrench size={11} /> 执行任务
+            </span>
+          )}
+          {card.eligible_agent_ids && card.eligible_agent_ids.length > 0 && (
+            <span className="ak-badge ak-badge-violet">
+              <Users size={11} /> 定向池 ({card.eligible_agent_ids.length})
+            </span>
+          )}
           <span className="ak-badge">{CARD_TYPE_LABELS[card.card_type]}</span>
           {card.priority && PRIORITY_META[card.priority] && (
             <span className="ak-badge" style={{ color: PRIORITY_META[card.priority].color }}>
@@ -635,7 +655,11 @@ export const CardDetailView: React.FC<{
               {editingCard ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                   <input className="ak-input" value={editTitle} onChange={(e) => setEditTitle(e.target.value)} placeholder="标题" />
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: 8 }}>
+                    <select className="ak-select" value={editExecMode} onChange={(e) => setEditExecMode(e.target.value as 'research' | 'task')}>
+                      <option value="research">调研/Spec 模式</option>
+                      <option value="task">执行任务模式</option>
+                    </select>
                     <select className="ak-select" value={editType} onChange={(e) => setEditType(e.target.value)}>
                       {Object.entries(CARD_TYPE_LABELS).map(([k, v]) => (
                         <option key={k} value={k}>
@@ -652,6 +676,30 @@ export const CardDetailView: React.FC<{
                     </select>
                     <input className="ak-input" value={editTags} onChange={(e) => setEditTags(e.target.value)} placeholder="标签，逗号分隔" />
                   </div>
+                  {activeAgents.length > 0 && (
+                    <div>
+                      <span className="ak-field-label">定向候选池（留空 = 不限个体）</span>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                        {activeAgents.map((a) => {
+                          const sel = editPool.includes(a.id);
+                          return (
+                            <button
+                              key={a.id}
+                              type="button"
+                              className="ak-chip"
+                              style={{ height: 26, fontSize: 12 }}
+                              data-state={sel ? 'selected' : 'unselected'}
+                              onClick={() =>
+                                setEditPool((prev) => (sel ? prev.filter((x) => x !== a.id) : [...prev, a.id]))
+                              }
+                            >
+                              {a.name} ({a.runtime_env === 'cloud' ? '云' : '本地'})
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                   <MarkdownEditor value={editContent} onChange={setEditContent} minHeight={200} onNotify={onNotify} />
                   <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
                     <button type="button" className="ak-btn ak-btn-compact" onClick={() => setEditingCard(false)}>
@@ -666,11 +714,33 @@ export const CardDetailView: React.FC<{
                 <>
                   {card.tags.length > 0 && (
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
-                      {card.tags.map((t) => (
-                        <span key={t} className="ak-badge ak-badge-blue">
-                          #{t}
-                        </span>
-                      ))}
+                      {card.tags.map((t) => {
+                        const pt = policyTags.find((p) => p.tag === t.toLowerCase());
+                        const cls = pt
+                          ? pt.tone === 'danger'
+                            ? 'ak-badge-red'
+                            : `ak-badge-${pt.tone}`
+                          : 'ak-badge-blue';
+                        return (
+                          <span key={t} className={`ak-badge ${cls}`} title={pt?.directive || `#${t}`}>
+                            {pt ? pt.label : `#${t}`}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {policyTags.some((pt) => card.tags.map((t) => t.toLowerCase()).includes(pt.tag)) && (
+                    <div className="ak-panel-deep" style={{ marginBottom: 12, padding: '8px 12px', fontSize: 12 }}>
+                      <div className="t-caption" style={{ marginBottom: 4 }}>
+                        自动注入到 Agent 上下文的策略指令：
+                      </div>
+                      {policyTags
+                        .filter((pt) => card.tags.map((t) => t.toLowerCase()).includes(pt.tag))
+                        .map((pt) => (
+                          <div key={pt.tag} style={{ color: 'var(--ak-ink-light-2)', marginTop: 2 }}>
+                            • {pt.directive}
+                          </div>
+                        ))}
                     </div>
                   )}
                   <MarkdownRenderer content={currentRev?.content || ''} />

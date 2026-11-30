@@ -42,6 +42,7 @@ from backend.permissions import (
     is_lease_active,
     is_lease_soft_expired,
     resolve_authorized_context_for_round,
+    resolve_card_policy_directives,
 )
 from backend.services.assets import bind_agent_reply_assets_in_tx
 from backend.services.settings_svc import get_setting_conn
@@ -135,6 +136,8 @@ def list_available_tasks(
             for nt in auth_ctx["owner_notes"]:
                 att_count += sum(1 for a in nt.get("attachments", []) if a.get("accessible"))
 
+            _, matched_policies = resolve_card_policy_directives(conn, card)
+            exec_mode = card["execution_mode"] if "execution_mode" in card.keys() else "research"
             eligible.append(
                 {
                     "work_item_id": wi["id"],
@@ -142,10 +145,12 @@ def list_available_tasks(
                     "round_id": rnd["id"],
                     "title": card["title"],
                     "card_type": card["card_type"],
+                    "execution_mode": exec_mode,
                     "priority": card["priority"],
                     "preview": content[:300],
                     "content_length": len(content),
                     "tags": tags,
+                    "policy_tags": [p["tag"] for p in matched_policies],
                     "mode": rnd["mode"],
                     "is_assigned": wi["kind"] == "assigned",
                     "authorized_attachment_count": att_count,
@@ -198,6 +203,22 @@ def _build_task_payload(
         ).fetchall()
     ]
 
+    exec_mode = card["execution_mode"] if "execution_mode" in card.keys() else "research"
+    _, matched_policies = resolve_card_policy_directives(conn, card)
+
+    # Auto-inject matched policy directives directly into instructions so EVERY Agent sees them!
+    instruction_parts: list[str] = []
+    if rnd["instructions"]:
+        instruction_parts.append(rnd["instructions"])
+    if exec_mode == "task" and not any(p["tag"] == "code-task" for p in matched_policies):
+        instruction_parts.append(
+            "[执行任务模式] 本卡片为非 Spec 执行类任务，请在授权范围内完成任务并在回复中汇报执行结果与验证情况。"
+        )
+    policy_lines = [p["directive"] for p in matched_policies if p.get("directive")]
+    if policy_lines:
+        instruction_parts.append("\n".join(policy_lines))
+    combined_instructions = "\n\n".join(instruction_parts)
+
     payload: dict[str, Any] = {
         "work_item_id": wi["id"],
         "card_id": card["id"],
@@ -205,12 +226,14 @@ def _build_task_payload(
         "round_num": rnd["round_num"],
         "is_auto": bool(rnd["is_auto"]),
         "mode": rnd["mode"],
+        "execution_mode": exec_mode,
         "is_assigned": wi["kind"] == "assigned",
         "work_item_status": wi["status"],
         "card": {
             "id": card["id"],
             "title": card["title"],
             "card_type": card["card_type"],
+            "execution_mode": exec_mode,
             "tags": json.loads(card["tags_json"] or "[]"),
             "priority": card["priority"],
             "revision_id": rev["id"] if rev else None,
@@ -218,7 +241,8 @@ def _build_task_payload(
             "content": rev["content"] if rev else "",
             "attachments": rev_attachments,
         },
-        "instructions": rnd["instructions"],
+        "instructions": combined_instructions,
+        "policy_directives": matched_policies,
         "authorized_context": auth_context,
         "own_historical_replies": own_replies,
         "stage_metadata": {
