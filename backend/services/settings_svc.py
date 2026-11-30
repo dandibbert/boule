@@ -125,6 +125,19 @@ def update_settings(updates: dict[str, Any]) -> dict[str, Any]:
                 )
             updates = {**updates, "policy_tags": cleaned_ptags}
 
+        if "owner_context_profile" in updates:
+            prof = updates["owner_context_profile"]
+            if not isinstance(prof, str):
+                raise validation_error("owner_context_profile must be a string")
+            if len(prof) > 16000:
+                raise validation_error("owner_context_profile must be 16000 characters or fewer")
+            updates = {**updates, "owner_context_profile": prof.strip()}
+
+        if "default_include_owner_context" in updates:
+            v = updates["default_include_owner_context"]
+            if not isinstance(v, bool):
+                raise validation_error("default_include_owner_context must be a boolean")
+
         now = utc_now_iso()
         changed: dict[str, Any] = {}
         for k, v in updates.items():

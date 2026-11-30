@@ -138,6 +138,7 @@ def list_available_tasks(
 
             _, matched_policies = resolve_card_policy_directives(conn, card)
             exec_mode = card["execution_mode"] if "execution_mode" in card.keys() else "research"
+            has_owner_ctx = bool(card["include_owner_context"]) if "include_owner_context" in card.keys() else False
             eligible.append(
                 {
                     "work_item_id": wi["id"],
@@ -146,6 +147,7 @@ def list_available_tasks(
                     "title": card["title"],
                     "card_type": card["card_type"],
                     "execution_mode": exec_mode,
+                    "has_owner_context": has_owner_ctx,
                     "priority": card["priority"],
                     "preview": content[:300],
                     "content_length": len(content),
@@ -206,7 +208,14 @@ def _build_task_payload(
     exec_mode = card["execution_mode"] if "execution_mode" in card.keys() else "research"
     _, matched_policies = resolve_card_policy_directives(conn, card)
 
-    # Auto-inject matched policy directives directly into instructions so EVERY Agent sees them!
+    include_owner_ctx = bool(card["include_owner_context"]) if "include_owner_context" in card.keys() else False
+    owner_context_text: str | None = None
+    if include_owner_ctx:
+        raw_profile = str(get_setting_conn(conn, "owner_context_profile") or "").strip()
+        if raw_profile:
+            owner_context_text = raw_profile
+
+    # Auto-inject matched policy directives and optional Owner baseline context directly into instructions
     instruction_parts: list[str] = []
     if rnd["instructions"]:
         instruction_parts.append(rnd["instructions"])
@@ -217,6 +226,8 @@ def _build_task_payload(
     policy_lines = [p["directive"] for p in matched_policies if p.get("directive")]
     if policy_lines:
         instruction_parts.append("\n".join(policy_lines))
+    if owner_context_text:
+        instruction_parts.append(f"[Owner 基础上下文（本卡片已开启）]\n{owner_context_text}")
     combined_instructions = "\n\n".join(instruction_parts)
 
     payload: dict[str, Any] = {
@@ -234,6 +245,7 @@ def _build_task_payload(
             "title": card["title"],
             "card_type": card["card_type"],
             "execution_mode": exec_mode,
+            "include_owner_context": include_owner_ctx,
             "tags": json.loads(card["tags_json"] or "[]"),
             "priority": card["priority"],
             "revision_id": rev["id"] if rev else None,
@@ -242,6 +254,7 @@ def _build_task_payload(
             "attachments": rev_attachments,
         },
         "instructions": combined_instructions,
+        "owner_context": owner_context_text,
         "policy_directives": matched_policies,
         "authorized_context": auth_context,
         "own_historical_replies": own_replies,

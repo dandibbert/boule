@@ -94,6 +94,7 @@ export interface CardSummary {
   card_type: 'unclassified' | 'question' | 'requirement' | 'idea';
   execution_mode: 'research' | 'task';
   eligible_agent_ids: string[];
+  include_owner_context?: boolean;
   tags: string[];
   priority: 'low' | 'medium' | 'high' | 'critical' | null;
   auto_research_enabled: boolean;
@@ -320,6 +321,8 @@ export interface GlobalSettings {
     show_brand: boolean;
   };
   policy_tags?: PolicyTagConfig[];
+  owner_context_profile?: string;
+  default_include_owner_context?: boolean;
 }
 
 export interface UploadedAsset {
@@ -384,6 +387,7 @@ export const api = {
     card_type?: string;
     execution_mode?: 'research' | 'task';
     eligible_agent_ids?: string[];
+    include_owner_context?: boolean;
     tags?: string[];
     priority?: string | null;
     auto_research_enabled?: boolean;

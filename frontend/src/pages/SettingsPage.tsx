@@ -13,6 +13,7 @@ import {
   Tag,
   Trash2,
   Type,
+  UserCheck,
 } from 'lucide-react';
 import { api, type GlobalSettings, type PolicyTagConfig } from '../lib/api';
 import { formatBytes, formatTime } from '../lib/format';
@@ -460,6 +461,50 @@ export const SettingsPage: React.FC<{
               </div>
             ))}
           </div>
+        </div>
+      </div>
+
+      {/* Owner Baseline Context Profile (per-card opt-in/opt-out) */}
+      <div className="ak-panel" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <UserCheck size={16} color="var(--ak-primary)" />
+            <div>
+              <div style={{ fontSize: 15, fontWeight: 700 }}>关于我的基础上下文（Owner Context Profile）</div>
+              <div className="t-caption">
+                填写你的 GitHub 账号、常用 Fork/仓库、技术栈、服务器环境或习惯偏好；开启了「个人上下文」开关的卡片会自动把此段内容注入给 Agent。
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="ak-chip"
+            data-state={settings.default_include_owner_context ? 'on' : 'off'}
+            title="控制新建卡片（含简易录入与快捷指令）是否默认开启个人上下文；每张卡片仍可单独开关"
+            onClick={() =>
+              setSettings({
+                ...settings,
+                default_include_owner_context: !settings.default_include_owner_context,
+              })
+            }
+          >
+            新建卡片默认附带: {settings.default_include_owner_context ? '开' : '关'}
+          </button>
+        </div>
+
+        <textarea
+          className="ak-textarea"
+          rows={6}
+          value={settings.owner_context_profile || ''}
+          onChange={(e) => setSettings({ ...settings, owner_context_profile: e.target.value })}
+          placeholder={`示例（支持 Markdown）：\n- GitHub 账号：https://github.com/dandibbert\n- 重点维护的 Fork：xxx/repo-a、xxx/repo-b\n- 常用服务器与技术栈：Linux VPS (Bero), Python/FastAPI, TypeScript/React, SQLite\n- 回答偏好：中文为主，先给结论和行动建议，不要过度设计`}
+        />
+
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+          <span className="t-caption">
+            安全提示：请勿在此填写密码、API Key 或敏感私钥。修改后请点击右上角「保存设置」。
+          </span>
+          <span className="t-mono t-caption">{(settings.owner_context_profile || '').length} / 16000</span>
         </div>
       </div>
 

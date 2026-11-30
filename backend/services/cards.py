@@ -24,6 +24,7 @@ from backend.services.rounds import (
     inspect_active_round_preemption,
     resolve_effective_auto_config,
 )
+from backend.services.settings_svc import get_setting_conn
 
 VALID_CARD_TYPES = {"unclassified", "question", "requirement", "idea"}
 VALID_PRIORITIES = {None, "low", "medium", "high", "critical"}
@@ -180,6 +181,7 @@ def _serialize_card_summary(
         "card_type": card["card_type"],
         "execution_mode": card["execution_mode"] if "execution_mode" in card.keys() else "research",
         "eligible_agent_ids": eligible_ids,
+        "include_owner_context": bool(card["include_owner_context"]) if "include_owner_context" in card.keys() else False,
         "tags": json.loads(card["tags_json"] or "[]"),
         "priority": card["priority"],
         "auto_research_enabled": bool(card["auto_research_enabled"]),
@@ -209,6 +211,7 @@ def create_card(
     card_type: str = "unclassified",
     execution_mode: str = "research",
     eligible_agent_ids: list[str] | None = None,
+    include_owner_context: bool | None = None,
     tags: list[str] | None = None,
     priority: str | None = None,
     auto_research_enabled: bool = True,
@@ -246,14 +249,19 @@ def create_card(
     now = utc_now_iso()
 
     with write_transaction() as conn:
+        resolved_include_ctx = (
+            bool(include_owner_context)
+            if include_owner_context is not None
+            else bool(get_setting_conn(conn, "default_include_owner_context"))
+        )
         conn.execute(
             """
             INSERT INTO cards (
                 id, title, current_revision_id, card_type, execution_mode, eligible_agent_ids_json,
-                tags_json, priority, auto_research_enabled, auto_review_limit_override,
+                include_owner_context, tags_json, priority, auto_research_enabled, auto_review_limit_override,
                 force_second_opinion_override, archived, created_at, updated_at
             )
-            VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+            VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
             """,
             (
                 card_id,
@@ -261,6 +269,7 @@ def create_card(
                 card_type,
                 execution_mode,
                 pool_json,
+                1 if resolved_include_ctx else 0,
                 json.dumps(norm_tags, ensure_ascii=False),
                 priority,
                 1 if auto_research_enabled else 0,
@@ -563,6 +572,7 @@ def update_card(
     card_type: str | None = None,
     execution_mode: str | None = None,
     eligible_agent_ids: list[str] | None = None,
+    include_owner_context: bool | None = None,
     tags: list[str] | None = None,
     priority: str | None = "__UNSET__",
     auto_review_limit_override: int | None = "__UNSET__",  # type: ignore[assignment]
@@ -588,6 +598,12 @@ def update_card(
         else:
             cleaned_pool = list(dict.fromkeys([a.strip() for a in eligible_agent_ids if a and a.strip()]))
             new_pool_json = json.dumps(cleaned_pool, ensure_ascii=False) if cleaned_pool else None
+
+        new_include_ctx = (
+            card["include_owner_context"]
+            if include_owner_context is None
+            else (1 if include_owner_context else 0)
+        )
 
         new_tags_json = (
             card["tags_json"]
@@ -640,7 +656,7 @@ def update_card(
             """
             UPDATE cards
             SET title = ?, current_revision_id = ?, card_type = ?, execution_mode = ?,
-                eligible_agent_ids_json = ?, tags_json = ?,
+                eligible_agent_ids_json = ?, include_owner_context = ?, tags_json = ?,
                 priority = ?, auto_review_limit_override = ?, force_second_opinion_override = ?,
                 updated_at = ?
             WHERE id = ?
@@ -651,6 +667,7 @@ def update_card(
                 new_type,
                 new_exec_mode,
                 new_pool_json,
+                new_include_ctx,
                 new_tags_json,
                 new_priority,
                 new_limit_ov,

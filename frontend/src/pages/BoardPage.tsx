@@ -15,6 +15,7 @@ import {
   RefreshCw,
   Scale,
   Search,
+  UserCheck,
   Users,
   Wrench,
 } from 'lucide-react';
@@ -278,6 +279,11 @@ export const BoardPage: React.FC<{
                             {card.eligible_agent_ids && card.eligible_agent_ids.length > 0 && (
                               <span className="ak-badge ak-badge-violet" title={`定向候选池: ${card.eligible_agent_ids.length} 个 Agent`}>
                                 <Users size={11} /> {card.eligible_agent_ids.length}
+                              </span>
+                            )}
+                            {card.include_owner_context && (
+                              <span className="ak-badge ak-badge-blue" title="本卡片附带个人基础上下文">
+                                <UserCheck size={11} /> {!isIcon && '个人上下文'}
                               </span>
                             )}
                             {!isIcon && <span className="ak-badge">{CARD_TYPE_LABELS[card.card_type]}</span>}

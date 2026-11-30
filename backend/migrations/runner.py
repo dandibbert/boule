@@ -67,6 +67,8 @@ DEFAULT_SETTINGS: dict[str, object] = {
             "tone": "violet",
         },
     ],
+    "owner_context_profile": "",
+    "default_include_owner_context": False,
 }
 
 MIGRATION_1_SQL = """
@@ -369,11 +371,16 @@ CREATE TABLE IF NOT EXISTS agent_enrollments (
 CREATE INDEX IF NOT EXISTS idx_enrollments_status_expires ON agent_enrollments(status, expires_at);
 """
 
+MIGRATION_5_SQL = """
+ALTER TABLE cards ADD COLUMN include_owner_context INTEGER NOT NULL DEFAULT 0 CHECK (include_owner_context IN (0, 1));
+"""
+
 MIGRATIONS: list[tuple[int, str]] = [
     (1, MIGRATION_1_SQL),
     (2, MIGRATION_2_SQL),
     (3, MIGRATION_3_SQL),
     (4, MIGRATION_4_SQL),
+    (5, MIGRATION_5_SQL),
 ]
 
 

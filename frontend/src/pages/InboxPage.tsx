@@ -12,6 +12,7 @@ import {
   Repeat,
   RotateCcw,
   Send,
+  UserCheck,
   Users,
   Wrench,
 } from 'lucide-react';
@@ -26,14 +27,24 @@ const DRAFT_KEY = 'inbox_primary';
 export const InboxPage: React.FC<{
   uiMode: UiMode;
   policyTags?: PolicyTagConfig[];
+  ownerContextProfile?: string;
+  defaultIncludeOwnerContext?: boolean;
   onOpenCard: (cardId: string) => void;
   onNotify: (msg: string, tone?: 'normal' | 'gold' | 'danger') => void;
-}> = ({ uiMode, policyTags = [], onOpenCard, onNotify }) => {
+}> = ({
+  uiMode,
+  policyTags = [],
+  ownerContextProfile = '',
+  defaultIncludeOwnerContext = false,
+  onOpenCard,
+  onNotify,
+}) => {
   const [inboxMode, setInboxMode] = useState<InboxMode>(() => loadInboxMode());
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [cardType, setCardType] = useState<'unclassified' | 'question' | 'requirement' | 'idea'>('unclassified');
   const [executionMode, setExecutionMode] = useState<'research' | 'task'>('research');
+  const [includeOwnerContext, setIncludeOwnerContext] = useState<boolean>(defaultIncludeOwnerContext);
   const [selectedPolicyTags, setSelectedPolicyTags] = useState<string[]>([]);
   const [eligibleAgentIds, setEligibleAgentIds] = useState<string[]>([]);
   const [agents, setAgents] = useState<AgentItem[]>([]);
@@ -49,6 +60,10 @@ export const InboxPage: React.FC<{
   const [dragging, setDragging] = useState(false);
   const [recentCards, setRecentCards] = useState<CardSummary[]>([]);
   const simpleFileRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setIncludeOwnerContext(defaultIncludeOwnerContext);
+  }, [defaultIncludeOwnerContext]);
 
   const isIcon = uiMode === 'icon';
 
@@ -151,6 +166,7 @@ export const InboxPage: React.FC<{
     setContent('');
     setCardType('unclassified');
     setExecutionMode('research');
+    setIncludeOwnerContext(defaultIncludeOwnerContext);
     setSelectedPolicyTags([]);
     setEligibleAgentIds([]);
     setTagInput('');
@@ -212,6 +228,7 @@ export const InboxPage: React.FC<{
         card_type: inboxMode === 'full' ? cardType : 'unclassified',
         execution_mode: executionMode,
         eligible_agent_ids: eligibleAgentIds,
+        include_owner_context: includeOwnerContext,
         tags: mergedTags,
         priority: inboxMode === 'full' ? priority || null : null,
         auto_research_enabled: autoResearch,
@@ -242,7 +259,7 @@ export const InboxPage: React.FC<{
   };
 
   const renderPolicyTagStrip = () => {
-    if (policyTags.length === 0) return null;
+    const hasProfile = Boolean(ownerContextProfile.trim());
     return (
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
         <button
@@ -254,6 +271,20 @@ export const InboxPage: React.FC<{
           onClick={() => setExecutionMode((m) => (m === 'research' ? 'task' : 'research'))}
         >
           <Wrench size={12} /> {executionMode === 'task' ? '执行任务' : '调研/Spec'}
+        </button>
+        <button
+          type="button"
+          className="ak-chip"
+          style={{ height: 26, fontSize: 12 }}
+          data-state={includeOwnerContext ? 'on' : 'off'}
+          title={
+            hasProfile
+              ? '开启后将自动向认领 Agent 注入你在「设置」中填写的个人基础上下文（如 GitHub 账号、Fork 清单等）'
+              : '开启后会附带「设置」中的个人基础上下文（当前尚未填写，可稍后去「设置」补充）'
+          }
+          onClick={() => setIncludeOwnerContext((v) => !v)}
+        >
+          <UserCheck size={12} /> {includeOwnerContext ? '个人上下文: 开' : '个人上下文: 关'}
         </button>
         {policyTags.map((pt) => {
           const active = selectedPolicyTags.includes(pt.tag);

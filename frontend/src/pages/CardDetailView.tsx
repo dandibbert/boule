@@ -24,6 +24,7 @@ import {
   StickyNote,
   Trash2,
   Unlock,
+  UserCheck,
   Users,
   Wrench,
   X,
@@ -56,11 +57,13 @@ export const CardDetailView: React.FC<{
   cardId: string;
   uiMode: UiMode;
   policyTags?: PolicyTagConfig[];
+  ownerContextProfile?: string;
   exportPrefs?: GlobalSettings['export_prefs'];
   onBack: () => void;
   onNotify: (msg: string, tone?: 'normal' | 'gold' | 'danger') => void;
-}> = ({ cardId, uiMode, policyTags = [], exportPrefs, onBack, onNotify }) => {
+}> = ({ cardId, uiMode, policyTags = [], ownerContextProfile = '', exportPrefs, onBack, onNotify }) => {
   const [card, setCard] = useState<CardDetail | null>(null);
+  const [showOwnerCtxPreview, setShowOwnerCtxPreview] = useState(false);
   const [agents, setAgents] = useState<AgentItem[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -481,6 +484,29 @@ export const CardDetailView: React.FC<{
               <Users size={11} /> 定向池 ({card.eligible_agent_ids.length})
             </span>
           )}
+          <button
+            type="button"
+            className="ak-chip"
+            style={{ height: 24, fontSize: 11, padding: '0 8px' }}
+            data-state={card.include_owner_context ? 'on' : 'off'}
+            title={
+              card.include_owner_context
+                ? '已开启：认领本卡片的 Agent 会收到你的个人基础上下文（点击关闭）'
+                : '已关闭：认领本卡片的 Agent 不会收到你的个人基础上下文（点击开启）'
+            }
+            onClick={async () => {
+              try {
+                const next = !card.include_owner_context;
+                await api.updateCard(card.id, { include_owner_context: next });
+                onNotify(next ? '已为本卡片开启个人基础上下文' : '已为本卡片关闭个人基础上下文', next ? 'gold' : 'normal');
+                await loadAll();
+              } catch (e) {
+                onNotify(e instanceof Error ? e.message : '切换失败', 'danger');
+              }
+            }}
+          >
+            <UserCheck size={11} /> {card.include_owner_context ? '个人上下文: 开' : '个人上下文: 关'}
+          </button>
           <span className="ak-badge">{CARD_TYPE_LABELS[card.card_type]}</span>
           {card.priority && PRIORITY_META[card.priority] && (
             <span className="ak-badge" style={{ color: PRIORITY_META[card.priority].color }}>
@@ -741,6 +767,53 @@ export const CardDetailView: React.FC<{
                             • {pt.directive}
                           </div>
                         ))}
+                    </div>
+                  )}
+                  {card.include_owner_context && (
+                    <div
+                      className="ak-panel-deep"
+                      style={{
+                        marginBottom: 12,
+                        padding: '8px 12px',
+                        fontSize: 12,
+                        borderLeft: '3px solid var(--ak-primary)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                        <span className="t-caption" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                          <UserCheck size={12} color="var(--ak-primary)" />
+                          {ownerContextProfile.trim()
+                            ? '本卡片已开启「个人基础上下文」自动注入（仅认领本卡的 Agent 可见）'
+                            : '本卡片已开启「个人基础上下文」，但「设置」中尚未填写内容'}
+                        </span>
+                        {ownerContextProfile.trim() && (
+                          <button
+                            type="button"
+                            className="ak-btn ak-btn-black"
+                            style={{ height: 22, fontSize: 11, padding: '0 8px' }}
+                            onClick={() => setShowOwnerCtxPreview((v) => !v)}
+                          >
+                            {showOwnerCtxPreview ? '收起预览' : '预览注入内容'}
+                          </button>
+                        )}
+                      </div>
+                      {showOwnerCtxPreview && ownerContextProfile.trim() && (
+                        <pre
+                          className="t-mono"
+                          style={{
+                            margin: '8px 0 0',
+                            padding: 8,
+                            background: 'var(--ak-surface-3)',
+                            borderRadius: 4,
+                            whiteSpace: 'pre-wrap',
+                            wordBreak: 'break-word',
+                            fontSize: 11.5,
+                            color: 'var(--ak-ink-light-2)',
+                          }}
+                        >
+                          {ownerContextProfile}
+                        </pre>
+                      )}
                     </div>
                   )}
                   <MarkdownRenderer content={currentRev?.content || ''} />

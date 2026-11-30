@@ -291,6 +291,8 @@ export const App: React.FC = () => {
           <InboxPage
             uiMode={uiMode}
             policyTags={globalSettings?.policy_tags || []}
+            ownerContextProfile={globalSettings?.owner_context_profile || ''}
+            defaultIncludeOwnerContext={Boolean(globalSettings?.default_include_owner_context)}
             onOpenCard={(id) => {
               setSelectedCardId(id);
               setActiveTab('board');
@@ -305,6 +307,7 @@ export const App: React.FC = () => {
               cardId={selectedCardId}
               uiMode={uiMode}
               policyTags={globalSettings?.policy_tags || []}
+              ownerContextProfile={globalSettings?.owner_context_profile || ''}
               exportPrefs={globalSettings?.export_prefs}
               onBack={() => setSelectedCardId(null)}
               onNotify={notify}

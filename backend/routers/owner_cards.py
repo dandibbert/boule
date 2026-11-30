@@ -43,6 +43,7 @@ class CreateCardPayload(BaseModel):
     card_type: str = "unclassified"
     execution_mode: str = "research"
     eligible_agent_ids: list[str] = Field(default_factory=list)
+    include_owner_context: bool | None = None
     tags: list[str] = Field(default_factory=list)
     priority: str | None = None
     auto_research_enabled: bool = True
@@ -57,6 +58,7 @@ class UpdateCardPayload(BaseModel):
     card_type: str | None = None
     execution_mode: str | None = None
     eligible_agent_ids: list[str] | None = None
+    include_owner_context: bool | None = None
     tags: list[str] | None = None
     priority: str | None = None
     clear_priority: bool = False
@@ -157,6 +159,7 @@ def owner_create_card(
         card_type=payload.card_type,
         execution_mode=payload.execution_mode,
         eligible_agent_ids=payload.eligible_agent_ids,
+        include_owner_context=payload.include_owner_context,
         tags=payload.tags,
         priority=payload.priority,
         auto_research_enabled=payload.auto_research_enabled,
@@ -206,6 +209,7 @@ def owner_update_card(
         card_type=payload.card_type,
         execution_mode=payload.execution_mode,
         eligible_agent_ids=payload.eligible_agent_ids,
+        include_owner_context=payload.include_owner_context,
         tags=payload.tags,
         priority=priority_arg,
         auto_review_limit_override=limit_arg,
