@@ -1,0 +1,134 @@
+/* Boule Design Tokens — Arknights In-Game Operational Terminal Palette & Scale */
+
+:root,
+[data-theme="dark"] {
+  /* Core Surfaces */
+  --ak-canvas: #000000;
+  --ak-panel: #313131;
+  --ak-panel-deep: #1B1B1B;
+  --ak-surface-2: #242424;
+  --ak-surface-3: #202020;
+  --ak-surface-raised: #303030;
+  --ak-surface-4: #434343;
+  --ak-surface-5: #4B4B4B;
+  --ak-surface-6: #535353;
+  --ak-elite-surface: #141516;
+  --ak-hairline: #555555;
+
+  /* Ink Ladder */
+  --ak-ink: #FEFEFE;
+  --ak-ink-pure: #FFFFFF;
+  --ak-ink-light-3: #F4F4F4;
+  --ak-ink-light-2: #E5E5E5;
+  --ak-ink-light-1: #D2D2D2;
+  --ak-ink-disabled: #898989;
+  --ak-ink-muted: #707070;
+  --ak-ink-soft: #626262;
+  --ak-ink-on-gold: #000000;
+
+  /* Brand & Semantic Tints */
+  --ak-primary: #0098DC;
+  --ak-on-primary: #FEFEFE;
+  --ak-deep-blue: #0074A9;
+  --ak-currency-blue: #22BBFE;
+  --ak-brand-yellow: #FED800;
+  --ak-brand-yellow-light: #FFD704;
+  --ak-confirm-gold: #E8C400;
+  --ak-star: #FEDC01;
+  --ak-upgrade-orange: #FE7800;
+  --ak-upgrade-orange-deep: #FE6800;
+  --ak-danger-red: #EC3140;
+  --ak-danger-red-deep: #C82A36;
+  --ak-danger-void: #A40000;
+  --ak-accent-violet: #A67DFE;
+  --ak-accent-green: #7EA403;
+
+  /* Six-Step Clearance / Stage Tier Ramp */
+  --ak-tier-1: #FEFEFE;
+  --ak-tier-2: #DCE535;
+  --ak-tier-3: #00B1FE;
+  --ak-tier-4: #D4B9C1;
+  --ak-tier-5: #FED879;
+  --ak-tier-6: #FE7200;
+
+  /* Code & Reading Surface */
+  --ak-code-bg: #141516;
+  --ak-doc-bg: #202020;
+
+  /* Typography Three-Voice Stack */
+  --font-display: 'Archivo', 'Noto Sans SC', sans-serif;
+  --font-tech: 'Barlow', 'Noto Sans SC', sans-serif;
+  --font-cjk: 'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-serif: 'Noto Serif SC', Georgia, serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Spacing Lattice (2px hard unit / 5px control / 10px screen) */
+  --sp-unit: 2px;
+  --sp-xxs: 5px;
+  --sp-xs: 10px;
+  --sp-sm: 20px;
+  --sp-md: 30px;
+  --sp-lg: 40px;
+  --sp-xl: 50px;
+
+  /* Radii Ladder */
+  --rad-none: 0px;
+  --rad-xs: 3px;
+  --rad-sm: 5px;
+  --rad-md: 10px;
+  --rad-lg: 12px;
+  --rad-xl: 15px;
+  --rad-full: 9999px;
+}
+
+/* Archival Daylight Theme (for long-form reading & export parity, §10.3 / §16.7) */
+[data-theme="light"] {
+  --ak-canvas: #E9E9E7;
+  --ak-panel: #F6F6F4;
+  --ak-panel-deep: #D5D5D2;
+  --ak-surface-2: #EDEDEA;
+  --ak-surface-3: #FFFFFF;
+  --ak-surface-raised: #FAFAFA;
+  --ak-surface-4: #C8C8C4;
+  --ak-surface-5: #BDBDB8;
+  --ak-surface-6: #A8A8A3;
+  --ak-elite-surface: #E2E2DF;
+  --ak-hairline: #B5B5B0;
+
+  --ak-ink: #1B1B1B;
+  --ak-ink-pure: #000000;
+  --ak-ink-light-3: #222222;
+  --ak-ink-light-2: #313131;
+  --ak-ink-light-1: #434343;
+  --ak-ink-disabled: #707070;
+  --ak-ink-muted: #5C5C5C;
+  --ak-ink-soft: #858585;
+  --ak-ink-on-gold: #000000;
+
+  --ak-primary: #007AB3;
+  --ak-on-primary: #FEFEFE;
+  --ak-deep-blue: #005B87;
+  --ak-currency-blue: #007AB3;
+  --ak-brand-yellow: #E6C200;
+  --ak-brand-yellow-light: #F2CC00;
+  --ak-confirm-gold: #E8C400;
+  --ak-star: #D4B200;
+  --ak-upgrade-orange: #D96500;
+  --ak-upgrade-orange-deep: #B85400;
+  --ak-danger-red: #D62839;
+  --ak-danger-red-deep: #A81E2B;
+  --ak-danger-void: #FBE4E6;
+  --ak-accent-violet: #6F4CD9;
+  --ak-accent-green: #587500;
+
+  --ak-tier-1: #555555;
+  --ak-tier-2: #7EA403;
+  --ak-tier-3: #007AB3;
+  --ak-tier-4: #8A5D72;
+  --ak-tier-5: #B58900;
+  --ak-tier-6: #D96500;
+  --ak-badge-gold-ink: #8F6A00;
+
+  --ak-code-bg: #EDEDEA;
+  --ak-doc-bg: #FFFFFF;
+}

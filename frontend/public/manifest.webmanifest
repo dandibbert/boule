@@ -1,0 +1,16 @@
+{
+  "name": "BOULE — AI Research Board",
+  "short_name": "BOULE",
+  "description": "Personal asynchronous AI research and spec review board",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

@@ -1,0 +1,461 @@
+/** Settings Page (§16.6): Research & lease config, browser UI preferences, storage, backups, and iOS Shortcuts. */
+
+import React, { useEffect, useState } from 'react';
+import {
+  Copy,
+  Database,
+  HardDrive,
+  KeyRound,
+  LayoutGrid,
+  Save,
+  SlidersHorizontal,
+  Trash2,
+  Type,
+} from 'lucide-react';
+import { api, type GlobalSettings } from '../lib/api';
+import { formatBytes, formatTime } from '../lib/format';
+import { loadInboxMode, saveInboxMode, type InboxMode, type UiMode } from '../lib/prefs';
+
+export const SettingsPage: React.FC<{
+  uiMode: UiMode;
+  onUiModeChange: (m: UiMode) => void;
+  onThemeChange: (theme: 'dark' | 'light') => void;
+  onSettingsUpdated: (s: GlobalSettings) => void;
+  onNotify: (msg: string, tone?: 'normal' | 'gold' | 'danger') => void;
+}> = ({ uiMode, onUiModeChange, onThemeChange, onSettingsUpdated, onNotify }) => {
+  const [settings, setSettings] = useState<GlobalSettings | null>(null);
+  const [unlimitedCap, setUnlimitedCap] = useState(false);
+  const [inboxMode, setInboxMode] = useState<InboxMode>(() => loadInboxMode());
+  const [storage, setStorage] = useState<{
+    db_bytes: number;
+    persistent_asset_bytes: number;
+    temp_asset_bytes: number;
+    total_asset_bytes: number;
+    persistent_asset_count: number;
+    temp_asset_count: number;
+    max_total_storage_bytes: number;
+  } | null>(null);
+  const [backups, setBackups] = useState<{ backup_name: string; db_bytes: number; created_at: string }[]>([]);
+  const [shortcuts, setShortcuts] = useState<
+    { id: string; label: string; token_prefix: string; created_at: string; revoked_at: string | null; last_used_at: string | null }[]
+  >([]);
+  const [newShortcutLabel, setNewShortcutLabel] = useState('iOS Shortcut');
+  const [freshShortcutToken, setFreshShortcutToken] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const load = async () => {
+    try {
+      const [sRes, scRes] = await Promise.all([api.getSettings(), api.listShortcutTokens()]);
+      setSettings(sRes.settings);
+      setUnlimitedCap(sRes.settings.auto_review_limit === null);
+      setStorage(sRes.storage);
+      setBackups(sRes.backups);
+      setShortcuts(scRes.tokens);
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : '加载设置失败', 'danger');
+    }
+  };
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  if (!settings || !storage) {
+    return (
+      <div className="ak-panel" style={{ padding: 24 }}>
+        <div className="t-label">LOADING...</div>
+      </div>
+    );
+  }
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      const payload: Partial<GlobalSettings> = {
+        ...settings,
+        auto_review_limit: unlimitedCap ? null : Math.max(1, Number(settings.auto_review_limit || 2)),
+      };
+      const res = await api.updateSettings(payload);
+      setSettings(res.settings);
+      onThemeChange(res.settings.reading_theme);
+      onSettingsUpdated(res.settings);
+      onNotify('系统设置已保存', 'gold');
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : '保存设置失败', 'danger');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const usedPct = Math.min(
+    100,
+    Math.round(((storage.db_bytes + storage.total_asset_bytes) / Math.max(1, storage.max_total_storage_bytes)) * 100),
+  );
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div className="ak-panel ak-plate" style={{ padding: '14px 18px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <SlidersHorizontal size={20} color="var(--ak-primary)" />
+          <div>
+            <div style={{ fontSize: 17, fontWeight: 700 }}>系统设置</div>
+            <div className="t-caption">研究流转规则、界面偏好、存储清理、在线备份与快捷指令</div>
+          </div>
+        </div>
+        <button type="button" className="ak-btn ak-btn-confirm" disabled={saving} onClick={() => void handleSave()}>
+          <Save size={16} /> {saving ? '保存中...' : '保存设置'}
+        </button>
+      </div>
+
+      <div className="ak-split-2">
+        {/* Left: Research & UI Preferences */}
+        <div className="ak-panel" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div className="t-label">研究与租约规则</div>
+
+          <div>
+            <label className="ak-field-label">默认自动征询上限</label>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <input
+                className="ak-input"
+                type="number"
+                min={1}
+                disabled={unlimitedCap}
+                value={settings.auto_review_limit ?? 2}
+                onChange={(e) =>
+                  setSettings({ ...settings, auto_review_limit: Math.max(1, Number(e.target.value) || 1) })
+                }
+              />
+              <button
+                type="button"
+                className="ak-chip"
+                data-state={unlimitedCap ? 'on' : 'off'}
+                onClick={() => setUnlimitedCap((v) => !v)}
+              >
+                不设上限: {unlimitedCap ? '开' : '关'}
+              </button>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+            <div>
+              <div style={{ fontSize: 14, fontWeight: 600 }}>默认强制第二意见</div>
+              <div className="t-caption">要求征询上限 ≥ 2；首次高置信度后仍征询第二份独立回复</div>
+            </div>
+            <button
+              type="button"
+              className="ak-chip"
+              data-state={settings.force_second_opinion ? 'on' : 'off'}
+              onClick={() => setSettings({ ...settings, force_second_opinion: !settings.force_second_opinion })}
+            >
+              {settings.force_second_opinion ? '开启' : '关闭'}
+            </button>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <div>
+              <label className="ak-field-label">默认租约时间（分钟）</label>
+              <input
+                className="ak-input"
+                type="number"
+                min={1}
+                max={1440}
+                value={settings.default_lease_minutes}
+                onChange={(e) =>
+                  setSettings({ ...settings, default_lease_minutes: Math.max(1, Number(e.target.value) || 30) })
+                }
+              />
+            </div>
+            <div>
+              <label className="ak-field-label">单 Agent 自动认领上限</label>
+              <input
+                className="ak-input"
+                type="number"
+                min={1}
+                max={50}
+                value={settings.agent_auto_claim_limit}
+                onChange={(e) =>
+                  setSettings({ ...settings, agent_auto_claim_limit: Math.max(1, Number(e.target.value) || 1) })
+                }
+              />
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <div>
+              <label className="ak-field-label">单附件上限（MB）</label>
+              <input
+                className="ak-input"
+                type="number"
+                min={1}
+                max={25}
+                value={Math.round(settings.max_attachment_bytes / (1024 * 1024))}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    max_attachment_bytes: Math.max(1, Math.min(25, Number(e.target.value) || 10)) * 1024 * 1024,
+                  })
+                }
+              />
+            </div>
+            <div>
+              <label className="ak-field-label">临时附件 TTL（天）</label>
+              <input
+                className="ak-input"
+                type="number"
+                min={1}
+                max={90}
+                value={settings.temp_attachment_ttl_days}
+                onChange={(e) =>
+                  setSettings({ ...settings, temp_attachment_ttl_days: Math.max(1, Number(e.target.value) || 7) })
+                }
+              />
+            </div>
+          </div>
+
+          <hr className="ak-divider" style={{ margin: '4px 0' }} />
+
+          <div className="t-label">界面显示偏好（浏览器自动记忆）</div>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14 }}>
+            <div>
+              <label className="ak-field-label">按钮与标签模式</label>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  type="button"
+                  className="ak-chip"
+                  data-state={uiMode === 'icon' ? 'selected' : 'unselected'}
+                  onClick={() => onUiModeChange('icon')}
+                >
+                  <LayoutGrid size={13} /> 图标版
+                </button>
+                <button
+                  type="button"
+                  className="ak-chip"
+                  data-state={uiMode === 'text' ? 'selected' : 'unselected'}
+                  onClick={() => onUiModeChange('text')}
+                >
+                  <Type size={13} /> 文字版
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="ak-field-label">默认录入模式</label>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  type="button"
+                  className="ak-chip"
+                  data-state={inboxMode === 'simple' ? 'selected' : 'unselected'}
+                  onClick={() => {
+                    setInboxMode('simple');
+                    saveInboxMode('simple');
+                  }}
+                >
+                  简易纯输入框
+                </button>
+                <button
+                  type="button"
+                  className="ak-chip"
+                  data-state={inboxMode === 'full' ? 'selected' : 'unselected'}
+                  onClick={() => {
+                    setInboxMode('full');
+                    saveInboxMode('full');
+                  }}
+                >
+                  完整编辑
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="ak-field-label">阅读主题</label>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  type="button"
+                  className="ak-chip"
+                  data-state={settings.reading_theme === 'dark' ? 'selected' : 'unselected'}
+                  onClick={() => {
+                    setSettings({ ...settings, reading_theme: 'dark' });
+                    onThemeChange('dark');
+                  }}
+                >
+                  深色
+                </button>
+                <button
+                  type="button"
+                  className="ak-chip"
+                  data-state={settings.reading_theme === 'light' ? 'selected' : 'unselected'}
+                  onClick={() => {
+                    setSettings({ ...settings, reading_theme: 'light' });
+                    onThemeChange('light');
+                  }}
+                >
+                  浅色
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Right: Storage, Backup & Shortcuts */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div className="ak-panel" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span className="t-label">
+                <HardDrive size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} />
+                存储与备份
+              </span>
+              <span className="t-tech" style={{ color: 'var(--ak-badge-gold-ink, var(--ak-brand-yellow))' }}>
+                {usedPct}%
+              </span>
+            </div>
+
+            <div className="ak-progress-track">
+              <div className="ak-progress-fill" style={{ width: `${Math.max(2, usedPct)}%` }} />
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
+              <div className="ak-panel-deep" style={{ padding: 10 }}>
+                <div className="t-caption">SQLITE WAL</div>
+                <div className="t-tech" style={{ fontSize: 16, color: 'var(--ak-currency-blue)' }}>
+                  {formatBytes(storage.db_bytes)}
+                </div>
+              </div>
+              <div className="ak-panel-deep" style={{ padding: 10 }}>
+                <div className="t-caption">正式附件 ({storage.persistent_asset_count})</div>
+                <div className="t-tech" style={{ fontSize: 16, color: 'var(--ak-currency-blue)' }}>
+                  {formatBytes(storage.persistent_asset_bytes)}
+                </div>
+              </div>
+              <div className="ak-panel-deep" style={{ padding: 10 }}>
+                <div className="t-caption">临时暂存 ({storage.temp_asset_count})</div>
+                <div className="t-tech" style={{ fontSize: 16, color: 'var(--ak-badge-gold-ink, var(--ak-brand-yellow))' }}>
+                  {formatBytes(storage.temp_asset_bytes)}
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="ak-btn ak-btn-compact"
+                onClick={async () => {
+                  const res = await api.cleanupAssets();
+                  onNotify(`清理完成：过期 ${res.result.expired_marked}，孤立文件 ${res.result.orphan_files_deleted}`, 'normal');
+                  await load();
+                }}
+              >
+                <Trash2 size={13} /> 清理过期附件
+              </button>
+              <button
+                type="button"
+                className="ak-btn ak-btn-compact-primary"
+                onClick={async () => {
+                  const res = await api.createBackup();
+                  setBackups(res.backups);
+                  onNotify(`在线备份完成: ${res.backup.backup_name}`, 'gold');
+                }}
+              >
+                <Database size={13} /> 执行在线备份
+              </button>
+            </div>
+
+            {backups.length > 0 && (
+              <div className="ak-panel-deep" style={{ padding: 10 }}>
+                <div className="t-caption" style={{ marginBottom: 6 }}>
+                  最近备份（backups/）
+                </div>
+                {backups.slice(0, 5).map((b) => (
+                  <div key={b.backup_name} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, padding: '2px 0' }}>
+                    <span className="t-mono">{b.backup_name}</span>
+                    <span className="t-caption">{formatBytes(b.db_bytes)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="ak-panel" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div className="t-label">
+              <KeyRound size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} />
+              iOS 快捷指令录入凭据
+            </div>
+            <div className="t-caption">
+              POST {window.location.origin}/api/shortcuts/inbox（仅可创建卡片，与 Agent 权限隔离）
+            </div>
+
+            <div style={{ display: 'flex', gap: 6 }}>
+              <input
+                className="ak-input"
+                value={newShortcutLabel}
+                onChange={(e) => setNewShortcutLabel(e.target.value)}
+                placeholder="标签"
+              />
+              <button
+                type="button"
+                className="ak-btn ak-btn-compact-confirm"
+                onClick={async () => {
+                  const res = await api.createShortcutToken(newShortcutLabel);
+                  setFreshShortcutToken(res.token);
+                  onNotify('快捷指令 Token 已生成（仅显示一次）', 'gold');
+                  await load();
+                }}
+              >
+                生成
+              </button>
+            </div>
+
+            {freshShortcutToken && (
+              <div className="ak-panel-deep" style={{ borderColor: 'var(--ak-confirm-gold)', display: 'flex', gap: 6, alignItems: 'center' }}>
+                <input className="ak-input t-mono" readOnly value={freshShortcutToken} style={{ fontSize: 12 }} />
+                <button
+                  type="button"
+                  className="ak-btn ak-btn-compact-confirm"
+                  onClick={async () => {
+                    await navigator.clipboard.writeText(freshShortcutToken);
+                    onNotify('已复制 Token', 'gold');
+                  }}
+                >
+                  <Copy size={12} />
+                </button>
+              </div>
+            )}
+
+            {shortcuts.map((s) => (
+              <div
+                key={s.id}
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  fontSize: 12,
+                  opacity: s.revoked_at ? 0.45 : 1,
+                }}
+              >
+                <span className="t-mono">
+                  {s.token_prefix}… · {s.label} <span className="t-caption">({formatTime(s.last_used_at)})</span>
+                </span>
+                {s.revoked_at ? (
+                  <span className="t-caption">已撤销</span>
+                ) : (
+                  <button
+                    type="button"
+                    className="ak-btn ak-btn-black"
+                    style={{ height: 24, fontSize: 11 }}
+                    onClick={async () => {
+                      await api.revokeShortcutToken(s.id);
+                      onNotify('已撤销', 'normal');
+                      await load();
+                    }}
+                  >
+                    撤销
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
