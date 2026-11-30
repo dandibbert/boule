@@ -2,8 +2,10 @@
 
 import React, { useEffect, useState } from 'react';
 import {
+  Bot,
   Copy,
   Database,
+  FolderKanban,
   HardDrive,
   KeyRound,
   LayoutGrid,
@@ -15,9 +17,25 @@ import {
   Type,
   UserCheck,
 } from 'lucide-react';
-import { api, type GlobalSettings, type PolicyTagConfig } from '../lib/api';
-import { formatBytes, formatTime } from '../lib/format';
+import {
+  api,
+  type AgentTagPreset,
+  type BadgeTone,
+  type CardTypeConfig,
+  type GlobalSettings,
+  type PolicyTagConfig,
+} from '../lib/api';
+import { formatBytes, formatTime, resolveToneBadgeClass } from '../lib/format';
 import { loadInboxMode, saveInboxMode, type InboxMode, type UiMode } from '../lib/prefs';
+
+const TONE_OPTIONS: { value: BadgeTone; label: string }[] = [
+  { value: 'blue', label: '蓝' },
+  { value: 'gold', label: '金' },
+  { value: 'green', label: '绿' },
+  { value: 'violet', label: '紫' },
+  { value: 'orange', label: '橙' },
+  { value: 'danger', label: '红' },
+];
 
 export const SettingsPage: React.FC<{
   uiMode: UiMode;
@@ -44,9 +62,25 @@ export const SettingsPage: React.FC<{
   >([]);
   const [newShortcutLabel, setNewShortcutLabel] = useState('iOS Shortcut');
   const [freshShortcutToken, setFreshShortcutToken] = useState<string | null>(null);
+
+  // Agent tag preset form
+  const [newAtTag, setNewAtTag] = useState('');
+  const [newAtLabel, setNewAtLabel] = useState('');
+  const [newAtTone, setNewAtTone] = useState<BadgeTone>('blue');
+
+  // Card type form
+  const [newCtKey, setNewCtKey] = useState('');
+  const [newCtLabel, setNewCtLabel] = useState('');
+  const [newCtTone, setNewCtTone] = useState<BadgeTone>('blue');
+
+  // Policy tag rule form
   const [newPtTag, setNewPtTag] = useState('');
   const [newPtLabel, setNewPtLabel] = useState('');
-  const [newPtExcl, setNewPtExcl] = useState<'' | 'cloud' | 'local'>('');
+  const [newPtTone, setNewPtTone] = useState<BadgeTone>('blue');
+  const [newPtReq, setNewPtReq] = useState<string[]>([]);
+  const [newPtExcl, setNewPtExcl] = useState<string[]>([]);
+  const [newPtAutoTask, setNewPtAutoTask] = useState(false);
+  const [newPtAutoCtx, setNewPtAutoCtx] = useState(false);
   const [newPtDirective, setNewPtDirective] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -508,122 +542,498 @@ export const SettingsPage: React.FC<{
         </div>
       </div>
 
-      {/* Customizable Policy Tags & Auto-Injected Agent Directives */}
-      <div className="ak-panel" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-          <span className="t-label">
-            <Tag size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} />
-            任务策略标签与自动注入指令（勾选标签即生效，改完记得点击右上角「保存设置」）
-          </span>
-          <span className="t-caption">共 {(settings.policy_tags || []).length} 条规则</span>
-        </div>
+      {/* Agent Tag Presets + Custom Card Types (2-column responsive grid) */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: 16 }}>
+        {/* Agent Tag Presets */}
+        <div className="ak-panel" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <span className="t-label">
+              <Bot size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} />
+              Agent 标签库（如 local / cloud / bero / gpu）
+            </span>
+            <span className="t-caption">{(settings.agent_tag_presets || []).length} 项</span>
+          </div>
+          <div className="t-caption">
+            定义后可在「Agent 管理」直接点选，也可用于下方策略标签的必选/排除路由规则。
+          </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {(settings.policy_tags || []).map((pt: PolicyTagConfig, idx: number) => (
-            <div key={pt.tag} className="ak-panel-deep" style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {(settings.agent_tag_presets || []).map((preset: AgentTagPreset, idx: number) => (
+              <div
+                key={preset.tag}
+                className="ak-panel-deep"
+                style={{ padding: '6px 10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}
+              >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span className={`ak-badge ${pt.tone === 'danger' ? 'ak-badge-red' : `ak-badge-${pt.tone}`}`}>
-                    {pt.label}
-                  </span>
-                  <span className="t-mono t-caption">#{pt.tag}</span>
-                  {pt.exclude_envs.length > 0 && (
-                    <span className="ak-badge ak-badge-red">排除: {pt.exclude_envs.join(', ')}</span>
-                  )}
+                  <span className={`ak-badge ${resolveToneBadgeClass(preset.tone)}`}>{preset.label}</span>
+                  <span className="t-mono t-caption">#{preset.tag}</span>
                 </div>
                 <button
                   type="button"
                   className="ak-btn ak-btn-black"
                   style={{ height: 24, fontSize: 11 }}
-                  title="删除此策略标签"
+                  title="删除此 Agent 标签预设"
                   onClick={() =>
                     setSettings({
                       ...settings,
-                      policy_tags: (settings.policy_tags || []).filter((_, i) => i !== idx),
+                      agent_tag_presets: (settings.agent_tag_presets || []).filter((_, i) => i !== idx),
                     })
                   }
                 >
                   <Trash2 size={11} />
                 </button>
               </div>
-              <input
-                className="ak-input"
-                style={{ fontSize: 12, height: 32 }}
-                value={pt.directive}
-                onChange={(e) => {
-                  const copy = [...(settings.policy_tags || [])];
-                  copy[idx] = { ...copy[idx], directive: e.target.value };
-                  setSettings({ ...settings, policy_tags: copy });
-                }}
-                placeholder="自动注入到 Agent 上下文 instructions 中的约束指令..."
-              />
-            </div>
-          ))}
+            ))}
+          </div>
+
+          <div className="ak-surface-2" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+            <input
+              className="ak-input"
+              style={{ flex: '1 1 95px' }}
+              value={newAtTag}
+              onChange={(e) => setNewAtTag(e.target.value)}
+              placeholder="英文标识 如 bero"
+            />
+            <input
+              className="ak-input"
+              style={{ flex: '1 1 95px' }}
+              value={newAtLabel}
+              onChange={(e) => setNewAtLabel(e.target.value)}
+              placeholder="显示名 如 Bero节点"
+            />
+            <select
+              className="ak-select"
+              style={{ width: 66 }}
+              value={newAtTone}
+              onChange={(e) => setNewAtTone(e.target.value as BadgeTone)}
+            >
+              {TONE_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="ak-btn ak-btn-compact-primary"
+              onClick={() => {
+                const t = newAtTag.trim().toLowerCase().replace(/\s+/g, '-');
+                const l = newAtLabel.trim();
+                if (!t || !l) {
+                  onNotify('请填写 Agent 标签标识与显示名', 'danger');
+                  return;
+                }
+                if ((settings.agent_tag_presets || []).some((p) => p.tag === t)) {
+                  onNotify(`Agent 标签「${t}」已存在`, 'danger');
+                  return;
+                }
+                setSettings({
+                  ...settings,
+                  agent_tag_presets: [
+                    ...(settings.agent_tag_presets || []),
+                    { tag: t, label: l, description: l, tone: newAtTone },
+                  ],
+                });
+                setNewAtTag('');
+                setNewAtLabel('');
+                onNotify('已添加 Agent 标签，点击右上角「保存设置」生效', 'normal');
+              }}
+            >
+              <Plus size={13} /> 新增
+            </button>
+          </div>
         </div>
 
-        <div className="ak-surface-2" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-          <input
-            className="ak-input"
-            style={{ flex: '1 1 120px', maxWidth: 160 }}
-            value={newPtTag}
-            onChange={(e) => setNewPtTag(e.target.value)}
-            placeholder="tag 英文标识"
-          />
-          <input
-            className="ak-input"
-            style={{ flex: '1 1 120px', maxWidth: 160 }}
-            value={newPtLabel}
-            onChange={(e) => setNewPtLabel(e.target.value)}
-            placeholder="显示名称"
-          />
-          <select
-            className="ak-select"
-            style={{ flex: '0 1 125px' }}
-            value={newPtExcl}
-            onChange={(e) => setNewPtExcl(e.target.value as '' | 'cloud' | 'local')}
-          >
-            <option value="">不限环境</option>
-            <option value="cloud">禁止云端</option>
-            <option value="local">禁止本地</option>
-          </select>
-          <input
-            className="ak-input"
-            style={{ flex: '3 1 240px' }}
-            value={newPtDirective}
-            onChange={(e) => setNewPtDirective(e.target.value)}
-            placeholder="自动注入给 Agent 的指令文本，例如：完成后删除本地临时文件..."
-          />
-          <button
-            type="button"
-            className="ak-btn ak-btn-compact-primary"
-            onClick={() => {
-              const t = newPtTag.trim().toLowerCase().replace(/\s+/g, '-');
-              const l = newPtLabel.trim();
-              if (!t || !l) {
-                onNotify('请填写 tag 标识与显示名称', 'danger');
-                return;
+        {/* Custom Card Types */}
+        <div className="ak-panel" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <span className="t-label">
+              <FolderKanban size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} />
+              卡片分类列表（录入台 & 看板筛选实时同步）
+            </span>
+            <span className="t-caption">{(settings.card_types || []).length} 项</span>
+          </div>
+          <div className="t-caption">
+            可自由改名或新增自定义分类（例如 日常巡检、Bug、架构、资料整理）。
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {(settings.card_types || []).map((ct: CardTypeConfig, idx: number) => (
+              <div
+                key={ct.key}
+                className="ak-panel-deep"
+                style={{ padding: '6px 10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1 }}>
+                  <input
+                    className="ak-input"
+                    style={{ height: 26, fontSize: 12, maxWidth: 150 }}
+                    value={ct.label}
+                    onChange={(e) => {
+                      const copy = [...(settings.card_types || [])];
+                      copy[idx] = { ...copy[idx], label: e.target.value };
+                      setSettings({ ...settings, card_types: copy });
+                    }}
+                  />
+                  <span className="t-mono t-caption">{ct.key}</span>
+                </div>
+                <button
+                  type="button"
+                  className="ak-btn ak-btn-black"
+                  style={{ height: 24, fontSize: 11 }}
+                  disabled={(settings.card_types || []).length <= 1}
+                  title="删除此分类（至少保留 1 个分类）"
+                  onClick={() =>
+                    setSettings({
+                      ...settings,
+                      card_types: (settings.card_types || []).filter((_, i) => i !== idx),
+                    })
+                  }
+                >
+                  <Trash2 size={11} />
+                </button>
+              </div>
+            ))}
+          </div>
+
+          <div className="ak-surface-2" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+            <input
+              className="ak-input"
+              style={{ flex: '1 1 95px' }}
+              value={newCtKey}
+              onChange={(e) => setNewCtKey(e.target.value)}
+              placeholder="英文 key 如 patrol"
+            />
+            <input
+              className="ak-input"
+              style={{ flex: '1 1 95px' }}
+              value={newCtLabel}
+              onChange={(e) => setNewCtLabel(e.target.value)}
+              placeholder="显示名 如 日常巡检"
+            />
+            <select
+              className="ak-select"
+              style={{ width: 66 }}
+              value={newCtTone}
+              onChange={(e) => setNewCtTone(e.target.value as BadgeTone)}
+            >
+              {TONE_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="ak-btn ak-btn-compact-primary"
+              onClick={() => {
+                const k = newCtKey.trim().toLowerCase().replace(/\s+/g, '_');
+                const l = newCtLabel.trim();
+                if (!k || !l) {
+                  onNotify('请填写分类 key 与显示名', 'danger');
+                  return;
+                }
+                if ((settings.card_types || []).some((c) => c.key === k)) {
+                  onNotify(`分类「${k}」已存在`, 'danger');
+                  return;
+                }
+                setSettings({
+                  ...settings,
+                  card_types: [...(settings.card_types || []), { key: k, label: l, tone: newCtTone }],
+                });
+                setNewCtKey('');
+                setNewCtLabel('');
+                onNotify('已添加卡片分类，点击右上角「保存设置」生效', 'normal');
+              }}
+            >
+              <Plus size={13} /> 新增
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Customizable Policy Tags & Unified Routing Rule Engine */}
+      <div className="ak-panel" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+          <span className="t-label">
+            <Tag size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} />
+            任务策略标签与路由规则引擎（录入台 & 看板筛选自动同步，改完点右上角「保存设置」）
+          </span>
+          <span className="t-caption">共 {(settings.policy_tags || []).length} 条规则</span>
+        </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {(settings.policy_tags || []).map((pt: PolicyTagConfig, idx: number) => {
+            const presetPool = Array.from(
+              new Set([
+                ...(settings.agent_tag_presets || []).map((p) => p.tag),
+                ...(pt.require_agent_tags || []),
+                ...(pt.exclude_agent_tags || []),
+              ]),
+            );
+            const toggleRuleTag = (field: 'require_agent_tags' | 'exclude_agent_tags', tagVal: string) => {
+              const copy = [...(settings.policy_tags || [])];
+              const cur = copy[idx][field] || [];
+              const next = cur.includes(tagVal) ? cur.filter((x) => x !== tagVal) : [...cur, tagVal];
+              const updated: PolicyTagConfig = { ...copy[idx], [field]: next };
+              if (field === 'exclude_agent_tags') {
+                updated.exclude_envs = next.filter((x): x is 'local' | 'cloud' => x === 'local' || x === 'cloud');
               }
-              const nextList: PolicyTagConfig[] = [
-                ...(settings.policy_tags || []),
-                {
-                  tag: t,
-                  label: l,
-                  description: l,
-                  exclude_envs: newPtExcl ? [newPtExcl] : [],
-                  directive: newPtDirective.trim(),
-                  tone: newPtExcl === 'cloud' ? 'danger' : 'blue',
-                },
-              ];
-              setSettings({ ...settings, policy_tags: nextList });
-              setNewPtTag('');
-              setNewPtLabel('');
-              setNewPtExcl('');
-              setNewPtDirective('');
-              onNotify('已添加策略标签，点击右上角「保存设置」生效', 'normal');
-            }}
-          >
-            <Plus size={13} /> 新增
-          </button>
+              copy[idx] = updated;
+              setSettings({ ...settings, policy_tags: copy });
+            };
+
+            return (
+              <div key={pt.tag} className="ak-panel-deep" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span className={`ak-badge ${resolveToneBadgeClass(pt.tone)}`}>{pt.label}</span>
+                    <span className="t-mono t-caption">#{pt.tag}</span>
+                    <button
+                      type="button"
+                      className="ak-chip"
+                      style={{ height: 22, fontSize: 11 }}
+                      data-state={pt.auto_execution_mode === 'task' ? 'selected' : 'unselected'}
+                      title="在录入台勾选此标签时，自动切换到「执行任务」模式"
+                      onClick={() => {
+                        const copy = [...(settings.policy_tags || [])];
+                        copy[idx] = {
+                          ...copy[idx],
+                          auto_execution_mode: pt.auto_execution_mode === 'task' ? null : 'task',
+                        };
+                        setSettings({ ...settings, policy_tags: copy });
+                      }}
+                    >
+                      联动: 执行任务
+                    </button>
+                    <button
+                      type="button"
+                      className="ak-chip"
+                      style={{ height: 22, fontSize: 11 }}
+                      data-state={pt.auto_include_owner_context ? 'on' : 'off'}
+                      title="在录入台勾选此标签时，自动开启「个人基础上下文」"
+                      onClick={() => {
+                        const copy = [...(settings.policy_tags || [])];
+                        copy[idx] = {
+                          ...copy[idx],
+                          auto_include_owner_context: !pt.auto_include_owner_context,
+                        };
+                        setSettings({ ...settings, policy_tags: copy });
+                      }}
+                    >
+                      联动: 个人上下文
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    className="ak-btn ak-btn-black"
+                    style={{ height: 24, fontSize: 11 }}
+                    title="删除此策略标签"
+                    onClick={() =>
+                      setSettings({
+                        ...settings,
+                        policy_tags: (settings.policy_tags || []).filter((_, i) => i !== idx),
+                      })
+                    }
+                  >
+                    <Trash2 size={11} />
+                  </button>
+                </div>
+
+                {/* Routing Rule Matchers */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, alignItems: 'center' }}>
+                    <span className="t-caption" style={{ minWidth: 92 }}>必须具备标签:</span>
+                    {presetPool.map((t) => {
+                      const active = (pt.require_agent_tags || []).includes(t);
+                      return (
+                        <button
+                          key={`req-${t}`}
+                          type="button"
+                          className="ak-chip"
+                          style={{ height: 22, fontSize: 11 }}
+                          data-state={active ? 'selected' : 'unselected'}
+                          onClick={() => toggleRuleTag('require_agent_tags', t)}
+                        >
+                          {t}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, alignItems: 'center' }}>
+                    <span className="t-caption" style={{ minWidth: 92 }}>排除 Agent 标签:</span>
+                    {presetPool.map((t) => {
+                      const active = (pt.exclude_agent_tags || []).includes(t);
+                      return (
+                        <button
+                          key={`excl-${t}`}
+                          type="button"
+                          className="ak-chip"
+                          style={{ height: 22, fontSize: 11 }}
+                          data-state={active ? 'selected' : 'unselected'}
+                          onClick={() => toggleRuleTag('exclude_agent_tags', t)}
+                        >
+                          {t}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <input
+                  className="ak-input"
+                  style={{ fontSize: 12, height: 32 }}
+                  value={pt.directive}
+                  onChange={(e) => {
+                    const copy = [...(settings.policy_tags || [])];
+                    copy[idx] = { ...copy[idx], directive: e.target.value };
+                    setSettings({ ...settings, policy_tags: copy });
+                  }}
+                  placeholder="自动注入到 Agent 上下文 instructions 中的约束指令..."
+                />
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Add New Custom Policy Tag Rule */}
+        <div className="ak-surface-2" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div className="t-caption">新增自定义策略标签规则：</div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+            <input
+              className="ak-input"
+              style={{ flex: '1 1 120px', maxWidth: 160 }}
+              value={newPtTag}
+              onChange={(e) => setNewPtTag(e.target.value)}
+              placeholder="tag 英文标识 如 bero-ops"
+            />
+            <input
+              className="ak-input"
+              style={{ flex: '1 1 120px', maxWidth: 160 }}
+              value={newPtLabel}
+              onChange={(e) => setNewPtLabel(e.target.value)}
+              placeholder="显示名称 如 Bero 运维"
+            />
+            <select
+              className="ak-select"
+              style={{ width: 68 }}
+              value={newPtTone}
+              onChange={(e) => setNewPtTone(e.target.value as BadgeTone)}
+            >
+              {TONE_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="ak-chip"
+              style={{ height: 28, fontSize: 11.5 }}
+              data-state={newPtAutoTask ? 'selected' : 'unselected'}
+              onClick={() => setNewPtAutoTask((v) => !v)}
+            >
+              自动切执行任务
+            </button>
+            <button
+              type="button"
+              className="ak-chip"
+              style={{ height: 28, fontSize: 11.5 }}
+              data-state={newPtAutoCtx ? 'on' : 'off'}
+              onClick={() => setNewPtAutoCtx((v) => !v)}
+            >
+              自动开个人上下文
+            </button>
+          </div>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, alignItems: 'center' }}>
+            <span className="t-caption" style={{ minWidth: 92 }}>必须具备标签:</span>
+            {(settings.agent_tag_presets || []).map((p) => {
+              const active = newPtReq.includes(p.tag);
+              return (
+                <button
+                  key={`new-req-${p.tag}`}
+                  type="button"
+                  className="ak-chip"
+                  style={{ height: 22, fontSize: 11 }}
+                  data-state={active ? 'selected' : 'unselected'}
+                  onClick={() => setNewPtReq((prev) => (active ? prev.filter((x) => x !== p.tag) : [...prev, p.tag]))}
+                >
+                  {p.label} ({p.tag})
+                </button>
+              );
+            })}
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, alignItems: 'center' }}>
+            <span className="t-caption" style={{ minWidth: 92 }}>排除 Agent 标签:</span>
+            {(settings.agent_tag_presets || []).map((p) => {
+              const active = newPtExcl.includes(p.tag);
+              return (
+                <button
+                  key={`new-excl-${p.tag}`}
+                  type="button"
+                  className="ak-chip"
+                  style={{ height: 22, fontSize: 11 }}
+                  data-state={active ? 'selected' : 'unselected'}
+                  onClick={() => setNewPtExcl((prev) => (active ? prev.filter((x) => x !== p.tag) : [...prev, p.tag]))}
+                >
+                  {p.label} ({p.tag})
+                </button>
+              );
+            })}
+          </div>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+            <input
+              className="ak-input"
+              style={{ flex: '1 1 260px' }}
+              value={newPtDirective}
+              onChange={(e) => setNewPtDirective(e.target.value)}
+              placeholder="自动注入给 Agent 的指令文本（可留空）..."
+            />
+            <button
+              type="button"
+              className="ak-btn ak-btn-compact-primary"
+              onClick={() => {
+                const t = newPtTag.trim().toLowerCase().replace(/\s+/g, '-');
+                const l = newPtLabel.trim();
+                if (!t || !l) {
+                  onNotify('请填写 tag 标识与显示名称', 'danger');
+                  return;
+                }
+                if ((settings.policy_tags || []).some((p) => p.tag === t)) {
+                  onNotify(`策略标签「${t}」已存在`, 'danger');
+                  return;
+                }
+                const nextList: PolicyTagConfig[] = [
+                  ...(settings.policy_tags || []),
+                  {
+                    tag: t,
+                    label: l,
+                    description: l,
+                    require_agent_tags: newPtReq,
+                    exclude_agent_tags: newPtExcl,
+                    exclude_envs: newPtExcl.filter((x): x is 'local' | 'cloud' => x === 'local' || x === 'cloud'),
+                    directive: newPtDirective.trim(),
+                    auto_execution_mode: newPtAutoTask ? 'task' : null,
+                    auto_include_owner_context: newPtAutoCtx,
+                    tone: newPtTone,
+                  },
+                ];
+                setSettings({ ...settings, policy_tags: nextList });
+                setNewPtTag('');
+                setNewPtLabel('');
+                setNewPtReq([]);
+                setNewPtExcl([]);
+                setNewPtAutoTask(false);
+                setNewPtAutoCtx(false);
+                setNewPtDirective('');
+                onNotify('已添加策略标签规则，点击右上角「保存设置」生效', 'normal');
+              }}
+            >
+              <Plus size={13} /> 新增规则
+            </button>
+          </div>
         </div>
       </div>
     </div>

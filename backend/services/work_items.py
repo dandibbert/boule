@@ -136,7 +136,7 @@ def list_available_tasks(
             for nt in auth_ctx["owner_notes"]:
                 att_count += sum(1 for a in nt.get("attachments", []) if a.get("accessible"))
 
-            _, matched_policies = resolve_card_policy_directives(conn, card)
+            _, _, matched_policies = resolve_card_policy_directives(conn, card)
             exec_mode = card["execution_mode"] if "execution_mode" in card.keys() else "research"
             has_owner_ctx = bool(card["include_owner_context"]) if "include_owner_context" in card.keys() else False
             eligible.append(
@@ -206,7 +206,7 @@ def _build_task_payload(
     ]
 
     exec_mode = card["execution_mode"] if "execution_mode" in card.keys() else "research"
-    _, matched_policies = resolve_card_policy_directives(conn, card)
+    _, _, matched_policies = resolve_card_policy_directives(conn, card)
 
     include_owner_ctx = bool(card["include_owner_context"]) if "include_owner_context" in card.keys() else False
     owner_context_text: str | None = None
@@ -484,8 +484,10 @@ def submit_reply(
         raise validation_error("Reply content cannot be empty")
     if confidence is not None and confidence not in VALID_CONFIDENCE:
         raise validation_error("confidence must be 'high' or 'need_second_opinion'")
-    if suggested_card_type not in VALID_SUGGESTED_CARD_TYPES:
-        raise validation_error(f"Invalid suggested_card_type: {suggested_card_type}")
+    if suggested_card_type is not None:
+        suggested_card_type = str(suggested_card_type).strip().lower() or None
+        if suggested_card_type and len(suggested_card_type) > 40:
+            raise validation_error(f"Invalid suggested_card_type: {suggested_card_type}")
 
     norm_uncertainties = [str(u).strip() for u in (uncertainties or []) if str(u).strip()]
     norm_sources = [str(s).strip() for s in (sources or []) if str(s).strip()]

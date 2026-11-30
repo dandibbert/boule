@@ -7,7 +7,7 @@ export interface LocalDraft {
   key: string;
   title: string;
   content: string;
-  card_type: 'unclassified' | 'question' | 'requirement' | 'idea';
+  card_type: string;
   tags: string[];
   priority: string;
   auto_research_enabled: boolean;

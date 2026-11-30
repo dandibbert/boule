@@ -226,8 +226,10 @@ def create_card(
     if not content_clean.strip() and not explicit_attachments and not embedded_assets:
         raise validation_error("Card requires non-empty content or at least one attachment")
 
-    if card_type not in VALID_CARD_TYPES:
+    clean_type = (card_type or "unclassified").strip().lower()
+    if not clean_type or len(clean_type) > 40:
         raise validation_error(f"Invalid card_type: {card_type}")
+    card_type = clean_type
     if execution_mode not in ("research", "task"):
         raise validation_error("execution_mode must be 'research' or 'task'")
     if priority not in VALID_PRIORITIES:
@@ -320,6 +322,8 @@ def list_cards(
     swimlane: str | None = None,
     tag: str | None = None,
     card_type: str | None = None,
+    execution_mode: str | None = None,
+    include_owner_context: bool | None = None,
     include_archived: bool = True,
 ) -> list[dict[str, Any]]:
     now = utc_now()
@@ -340,6 +344,10 @@ def list_cards(
             if swimlane and item["swimlane"] != swimlane:
                 continue
             if card_type and item["card_type"] != card_type:
+                continue
+            if execution_mode and item["execution_mode"] != execution_mode:
+                continue
+            if include_owner_context is not None and bool(item.get("include_owner_context")) != include_owner_context:
                 continue
             if tag_filter and not any(t.lower() == tag_filter for t in item["tags"]):
                 continue
@@ -587,8 +595,8 @@ def update_card(
             raise not_found("Card not found")
 
         new_title = card["title"] if title is None else title.strip()
-        new_type = card["card_type"] if card_type is None else card_type
-        if new_type not in VALID_CARD_TYPES:
+        new_type = card["card_type"] if card_type is None else card_type.strip().lower()
+        if not new_type or len(new_type) > 40:
             raise validation_error(f"Invalid card_type: {new_type}")
         new_exec_mode = card["execution_mode"] if execution_mode is None else execution_mode
         if new_exec_mode not in ("research", "task"):

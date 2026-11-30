@@ -44,36 +44,71 @@ def agent_already_submitted_in_round(
 def resolve_card_policy_directives(
     conn: sqlite3.Connection,
     card: sqlite3.Row | dict[str, Any],
-) -> tuple[set[str], list[dict[str, Any]]]:
+) -> tuple[set[str], set[str], list[dict[str, Any]]]:
     """Match card tags against configured policy_tags in settings.
 
-    Returns (excluded_runtime_envs, matched_policy_entries).
+    Returns (required_agent_tags, excluded_agent_tags, matched_policy_entries).
     """
     raw_tags = json.loads(card["tags_json"] or "[]")
     tag_set = {str(t).strip().lower() for t in raw_tags if str(t).strip()}
     if not tag_set:
-        return set(), []
+        return set(), set(), []
 
     row = conn.execute("SELECT value_json FROM settings WHERE key = 'policy_tags'").fetchone()
     if row is None:
-        return set(), []
+        return set(), set(), []
     configured = json.loads(row["value_json"] or "[]")
-    excluded_envs: set[str] = set()
+    required_tags: set[str] = set()
+    excluded_tags: set[str] = set()
     matched: list[dict[str, Any]] = []
     for entry in configured:
         tkey = str(entry.get("tag") or "").strip().lower()
         if tkey and tkey in tag_set:
-            for env in entry.get("exclude_envs") or []:
-                excluded_envs.add(str(env))
+            req_list = [str(t).strip().lower() for t in (entry.get("require_agent_tags") or []) if str(t).strip()]
+            excl_list = list(
+                dict.fromkeys(
+                    [str(t).strip().lower() for t in (entry.get("exclude_agent_tags") or []) if str(t).strip()]
+                    + [str(e).strip().lower() for e in (entry.get("exclude_envs") or []) if str(e).strip()]
+                )
+            )
+            required_tags.update(req_list)
+            excluded_tags.update(excl_list)
             matched.append(
                 {
                     "tag": tkey,
                     "label": entry.get("label") or tkey,
                     "directive": entry.get("directive") or "",
-                    "exclude_envs": list(entry.get("exclude_envs") or []),
+                    "require_agent_tags": req_list,
+                    "exclude_agent_tags": excl_list,
+                    "exclude_envs": [e for e in excl_list if e in ("local", "cloud")],
                 }
             )
-    return excluded_envs, matched
+    return required_tags, excluded_tags, matched
+
+
+def get_agent_effective_tags(conn: sqlite3.Connection, agent_id: str) -> set[str]:
+    """Return the unified lowercase tag set for an Agent: agent_tags ∪ {runtime_env} ∪ specialties."""
+    ag_row = conn.execute(
+        "SELECT runtime_env, agent_tags_json, specialties_json FROM agents WHERE id = ?",
+        (agent_id,),
+    ).fetchone()
+    if ag_row is None:
+        return set()
+    tags: set[str] = set()
+    raw_atags = json.loads(ag_row["agent_tags_json"] or "[]") if "agent_tags_json" in ag_row.keys() else []
+    for t in raw_atags:
+        s = str(t).strip().lower()
+        if s:
+            tags.add(s)
+    # Include runtime_env fallback only if agent_tags_json is empty (legacy row before explicit edits)
+    if not tags and "runtime_env" in ag_row.keys() and ag_row["runtime_env"]:
+        tags.add(str(ag_row["runtime_env"]).strip().lower())
+    raw_specs = json.loads(ag_row["specialties_json"] or "[]") if "specialties_json" in ag_row.keys() else []
+    for sp in raw_specs:
+        s = str(sp).strip().lower()
+        if s:
+            tags.add(s)
+    return tags
 
 
 def check_work_item_claimability(
@@ -112,12 +147,13 @@ def check_work_item_claimability(
             pool_ids = json.loads(raw_pool)
             if pool_ids and agent_id not in pool_ids:
                 return False, "NOT_FOUND"
-        # Policy Tag environment exclusion (e.g. 'no-cloud' excludes runtime_env='cloud')
-        excluded_envs, _ = resolve_card_policy_directives(conn, card)
-        if excluded_envs:
-            ag_row = conn.execute("SELECT runtime_env FROM agents WHERE id = ?", (agent_id,)).fetchone()
-            ag_env = (ag_row["runtime_env"] if ag_row and "runtime_env" in ag_row.keys() else "local")
-            if ag_env in excluded_envs:
+        # Unified Policy Tag routing rules: require_agent_tags (all required) & exclude_agent_tags (none allowed)
+        required_tags, excluded_tags, _ = resolve_card_policy_directives(conn, card)
+        if required_tags or excluded_tags:
+            ag_tags = get_agent_effective_tags(conn, agent_id)
+            if required_tags and not required_tags.issubset(ag_tags):
+                return False, "NOT_FOUND"
+            if excluded_tags and (ag_tags & excluded_tags):
                 return False, "NOT_FOUND"
         if agent_already_submitted_in_round(conn, rnd["id"], agent_id):
             return False, "ALREADY_SUBMITTED"

@@ -79,19 +79,38 @@ export interface ActiveResearcher {
   lease_expires_at: string;
 }
 
+export type BadgeTone = 'blue' | 'gold' | 'orange' | 'danger' | 'violet' | 'green';
+
+export interface AgentTagPreset {
+  tag: string;
+  label: string;
+  description: string;
+  tone: BadgeTone;
+}
+
+export interface CardTypeConfig {
+  key: string;
+  label: string;
+  tone: BadgeTone;
+}
+
 export interface PolicyTagConfig {
   tag: string;
   label: string;
   description: string;
+  require_agent_tags: string[];
+  exclude_agent_tags: string[];
   exclude_envs: ('local' | 'cloud')[];
   directive: string;
-  tone: 'blue' | 'gold' | 'orange' | 'danger' | 'violet' | 'green';
+  auto_execution_mode?: 'research' | 'task' | null;
+  auto_include_owner_context?: boolean;
+  tone: BadgeTone;
 }
 
 export interface CardSummary {
   id: string;
   title: string;
-  card_type: 'unclassified' | 'question' | 'requirement' | 'idea';
+  card_type: string;
   execution_mode: 'research' | 'task';
   eligible_agent_ids: string[];
   include_owner_context?: boolean;
@@ -268,6 +287,7 @@ export interface AgentItem {
   model_info: string;
   harness_info: string;
   runtime_env: 'local' | 'cloud';
+  agent_tags?: string[];
   specialties: string[];
   enabled: boolean;
   last_seen_at: string | null;
@@ -320,6 +340,8 @@ export interface GlobalSettings {
     include_sources: boolean;
     show_brand: boolean;
   };
+  agent_tag_presets?: AgentTagPreset[];
+  card_types?: CardTypeConfig[];
   policy_tags?: PolicyTagConfig[];
   owner_context_profile?: string;
   default_include_owner_context?: boolean;
@@ -371,12 +393,24 @@ export const api = {
   logoutOwner: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
 
   // Cards
-  listCards: (params?: { search?: string; swimlane?: string; tag?: string; card_type?: string; include_archived?: boolean }) => {
+  listCards: (params?: {
+    search?: string;
+    swimlane?: string;
+    tag?: string;
+    card_type?: string;
+    execution_mode?: string;
+    include_owner_context?: boolean;
+    include_archived?: boolean;
+  }) => {
     const qs = new URLSearchParams();
     if (params?.search) qs.set('search', params.search);
     if (params?.swimlane) qs.set('swimlane', params.swimlane);
     if (params?.tag) qs.set('tag', params.tag);
     if (params?.card_type) qs.set('card_type', params.card_type);
+    if (params?.execution_mode) qs.set('execution_mode', params.execution_mode);
+    if (params?.include_owner_context !== undefined) {
+      qs.set('include_owner_context', String(params.include_owner_context));
+    }
     if (params?.include_archived !== undefined) qs.set('include_archived', String(params.include_archived));
     const q = qs.toString();
     return request<{ cards: CardSummary[] }>(`/api/owner/cards${q ? `?${q}` : ''}`);
@@ -521,6 +555,7 @@ export const api = {
     model_info?: string;
     harness_info?: string;
     runtime_env?: 'local' | 'cloud';
+    agent_tags?: string[];
     specialties?: string[];
   }) =>
     request<{ agent: AgentItem }>('/api/owner/agents', {

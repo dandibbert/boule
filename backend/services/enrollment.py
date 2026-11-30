@@ -434,9 +434,9 @@ def decide_enrollment(
                 """
                 INSERT INTO agents (
                     id, name, description, model_info, harness_info, runtime_env,
-                    specialties_json, enabled, created_at, updated_at
+                    agent_tags_json, specialties_json, enabled, created_at, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
                 """,
                 (
                     bound_agent_id,
@@ -445,6 +445,7 @@ def decide_enrollment(
                     final_model,
                     final_harness,
                     final_env,
+                    json.dumps([final_env], ensure_ascii=False),
                     json.dumps(final_specs, ensure_ascii=False),
                     now_iso,
                     now_iso,

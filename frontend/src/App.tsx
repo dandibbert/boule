@@ -291,6 +291,7 @@ export const App: React.FC = () => {
           <InboxPage
             uiMode={uiMode}
             policyTags={globalSettings?.policy_tags || []}
+            cardTypes={globalSettings?.card_types}
             ownerContextProfile={globalSettings?.owner_context_profile || ''}
             defaultIncludeOwnerContext={Boolean(globalSettings?.default_include_owner_context)}
             onOpenCard={(id) => {
@@ -307,6 +308,7 @@ export const App: React.FC = () => {
               cardId={selectedCardId}
               uiMode={uiMode}
               policyTags={globalSettings?.policy_tags || []}
+              cardTypes={globalSettings?.card_types}
               ownerContextProfile={globalSettings?.owner_context_profile || ''}
               exportPrefs={globalSettings?.export_prefs}
               onBack={() => setSelectedCardId(null)}
@@ -316,6 +318,7 @@ export const App: React.FC = () => {
             <BoardPage
               uiMode={uiMode}
               policyTags={globalSettings?.policy_tags || []}
+              cardTypes={globalSettings?.card_types}
               onOpenCard={(id) => setSelectedCardId(id)}
               onNotify={notify}
             />
@@ -324,6 +327,7 @@ export const App: React.FC = () => {
         {activeTab === 'agents' && (
           <AgentsPage
             uiMode={uiMode}
+            agentTagPresets={globalSettings?.agent_tag_presets}
             onNotify={notify}
             onOpenConnect={() => {
               window.history.pushState({}, '', '/connect');

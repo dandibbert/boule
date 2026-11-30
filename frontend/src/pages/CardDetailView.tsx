@@ -34,16 +34,18 @@ import {
   ApiError,
   type AgentItem,
   type CardDetail,
+  type CardTypeConfig,
   type GlobalSettings,
   type PolicyTagConfig,
   type ReplyItem,
 } from '../lib/api';
 import {
-  CARD_TYPE_LABELS,
+  DEFAULT_CARD_TYPES,
   formatRemainingMinutes,
   formatTime,
   PRIORITY_META,
   REPLY_KIND_LABELS,
+  resolveCardTypeLabel,
   REVIEW_MODE_LABELS,
   SWIMLANES,
 } from '../lib/format';
@@ -57,11 +59,13 @@ export const CardDetailView: React.FC<{
   cardId: string;
   uiMode: UiMode;
   policyTags?: PolicyTagConfig[];
+  cardTypes?: CardTypeConfig[];
   ownerContextProfile?: string;
   exportPrefs?: GlobalSettings['export_prefs'];
   onBack: () => void;
   onNotify: (msg: string, tone?: 'normal' | 'gold' | 'danger') => void;
-}> = ({ cardId, uiMode, policyTags = [], ownerContextProfile = '', exportPrefs, onBack, onNotify }) => {
+}> = ({ cardId, uiMode, policyTags = [], cardTypes, ownerContextProfile = '', exportPrefs, onBack, onNotify }) => {
+  const effectiveTypes = cardTypes && cardTypes.length > 0 ? cardTypes : DEFAULT_CARD_TYPES;
   const [card, setCard] = useState<CardDetail | null>(null);
   const [showOwnerCtxPreview, setShowOwnerCtxPreview] = useState(false);
   const [agents, setAgents] = useState<AgentItem[]>([]);
@@ -387,7 +391,7 @@ export const CardDetailView: React.FC<{
                 <strong>Agent 建议：</strong>
                 {reply.suggested_card_title && <span>标题「{reply.suggested_card_title}」 </span>}
                 {reply.suggested_card_type && (
-                  <span>类型「{CARD_TYPE_LABELS[reply.suggested_card_type]}」 </span>
+                  <span>分类「{resolveCardTypeLabel(reply.suggested_card_type, effectiveTypes)}」 </span>
                 )}
                 {reply.suggested_tags && reply.suggested_tags.length > 0 && (
                   <span>标签 [{reply.suggested_tags.join(', ')}]</span>
@@ -507,7 +511,7 @@ export const CardDetailView: React.FC<{
           >
             <UserCheck size={11} /> {card.include_owner_context ? '个人上下文: 开' : '个人上下文: 关'}
           </button>
-          <span className="ak-badge">{CARD_TYPE_LABELS[card.card_type]}</span>
+          <span className="ak-badge">{resolveCardTypeLabel(card.card_type, effectiveTypes)}</span>
           {card.priority && PRIORITY_META[card.priority] && (
             <span className="ak-badge" style={{ color: PRIORITY_META[card.priority].color }}>
               {PRIORITY_META[card.priority].label}
@@ -681,17 +685,20 @@ export const CardDetailView: React.FC<{
               {editingCard ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                   <input className="ak-input" value={editTitle} onChange={(e) => setEditTitle(e.target.value)} placeholder="标题" />
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: 8 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 8 }}>
                     <select className="ak-select" value={editExecMode} onChange={(e) => setEditExecMode(e.target.value as 'research' | 'task')}>
                       <option value="research">调研/Spec 模式</option>
                       <option value="task">执行任务模式</option>
                     </select>
                     <select className="ak-select" value={editType} onChange={(e) => setEditType(e.target.value)}>
-                      {Object.entries(CARD_TYPE_LABELS).map(([k, v]) => (
-                        <option key={k} value={k}>
-                          {v}
+                      {effectiveTypes.map((ct) => (
+                        <option key={ct.key} value={ct.key}>
+                          {ct.label}
                         </option>
                       ))}
+                      {!effectiveTypes.some((ct) => ct.key === editType) && (
+                        <option value={editType}>{editType}</option>
+                      )}
                     </select>
                     <select className="ak-select" value={editPriority} onChange={(e) => setEditPriority(e.target.value)}>
                       <option value="">不指定优先级</option>
@@ -708,6 +715,7 @@ export const CardDetailView: React.FC<{
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                         {activeAgents.map((a) => {
                           const sel = editPool.includes(a.id);
+                          const aTags = a.agent_tags && a.agent_tags.length > 0 ? a.agent_tags : [a.runtime_env];
                           return (
                             <button
                               key={a.id}
@@ -719,7 +727,7 @@ export const CardDetailView: React.FC<{
                                 setEditPool((prev) => (sel ? prev.filter((x) => x !== a.id) : [...prev, a.id]))
                               }
                             >
-                              {a.name} ({a.runtime_env === 'cloud' ? '云' : '本地'})
+                              {a.name} [{aTags.join(', ')}]
                             </button>
                           );
                         })}
@@ -758,13 +766,16 @@ export const CardDetailView: React.FC<{
                   {policyTags.some((pt) => card.tags.map((t) => t.toLowerCase()).includes(pt.tag)) && (
                     <div className="ak-panel-deep" style={{ marginBottom: 12, padding: '8px 12px', fontSize: 12 }}>
                       <div className="t-caption" style={{ marginBottom: 4 }}>
-                        自动注入到 Agent 上下文的策略指令：
+                        生效的路由规则与自动注入指令：
                       </div>
                       {policyTags
                         .filter((pt) => card.tags.map((t) => t.toLowerCase()).includes(pt.tag))
                         .map((pt) => (
-                          <div key={pt.tag} style={{ color: 'var(--ak-ink-light-2)', marginTop: 2 }}>
-                            • {pt.directive}
+                          <div key={pt.tag} style={{ color: 'var(--ak-ink-light-2)', marginTop: 4 }}>
+                            • <strong>{pt.label}</strong>
+                            {pt.require_agent_tags?.length > 0 && ` [需具备: ${pt.require_agent_tags.join(', ')}]`}
+                            {pt.exclude_agent_tags?.length > 0 && ` [排除: ${pt.exclude_agent_tags.join(', ')}]`}
+                            {pt.directive ? ` — ${pt.directive}` : ''}
                           </div>
                         ))}
                     </div>

@@ -18,21 +18,34 @@ import {
   ShieldCheck,
   ShieldOff,
   Sparkles,
+  Tag,
   Trash2,
+  X,
   XCircle,
 } from 'lucide-react';
-import { api, type AgentEnrollmentItem, type AgentItem } from '../lib/api';
-import { formatTime } from '../lib/format';
+import { api, type AgentEnrollmentItem, type AgentItem, type AgentTagPreset } from '../lib/api';
+import { formatTime, resolveToneBadgeClass } from '../lib/format';
 import type { UiMode } from '../lib/prefs';
 import { buildAgentConnectPrompt } from './ConnectSkillPage';
 
+const DEFAULT_AGENT_TAG_PRESETS: AgentTagPreset[] = [
+  { tag: 'local', label: '本地环境', description: '本地或自有服务器', tone: 'blue' },
+  { tag: 'cloud', label: '云端环境', description: '云端 Web/API Agent', tone: 'gold' },
+  { tag: 'trusted', label: '高信任', description: '可接触个人仓库', tone: 'green' },
+  { tag: 'gpu', label: 'GPU 算力', description: '具备 GPU 环境', tone: 'violet' },
+  { tag: 'read-only', label: '仅只读', description: '仅调研与评审', tone: 'orange' },
+];
+
 export const AgentsPage: React.FC<{
   uiMode: UiMode;
+  agentTagPresets?: AgentTagPreset[];
   onNotify: (msg: string, tone?: 'normal' | 'gold' | 'danger') => void;
   onOpenConnect?: () => void;
   onOpenApprove?: (userCode: string) => void;
   onPendingCountChange?: (count: number) => void;
-}> = ({ uiMode, onNotify, onOpenConnect, onOpenApprove, onPendingCountChange }) => {
+}> = ({ uiMode, agentTagPresets, onNotify, onOpenConnect, onOpenApprove, onPendingCountChange }) => {
+  const effectivePresets =
+    agentTagPresets && agentTagPresets.length > 0 ? agentTagPresets : DEFAULT_AGENT_TAG_PRESETS;
   const [agents, setAgents] = useState<AgentItem[]>([]);
   const [enrollments, setEnrollments] = useState<AgentEnrollmentItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -41,8 +54,11 @@ export const AgentsPage: React.FC<{
   const [description, setDescription] = useState('');
   const [modelInfo, setModelInfo] = useState('');
   const [harnessInfo, setHarnessInfo] = useState('');
-  const [runtimeEnv, setRuntimeEnv] = useState<'local' | 'cloud'>('local');
+  const [selectedTags, setSelectedTags] = useState<string[]>(['local']);
+  const [customTagInput, setCustomTagInput] = useState('');
   const [specialties, setSpecialties] = useState('');
+  const [editingTagAgentId, setEditingTagAgentId] = useState<string | null>(null);
+  const [inlineTagDraft, setInlineTagDraft] = useState('');
   const [freshToken, setFreshToken] = useState<{ agentName: string; token: string } | null>(null);
 
   const isIcon = uiMode === 'icon';
@@ -69,13 +85,21 @@ export const AgentsPage: React.FC<{
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
+    const extraTags = customTagInput
+      .split(/[,，\s]+/)
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    const mergedTags = Array.from(new Set([...selectedTags, ...extraTags]));
+    const inferredEnv: 'local' | 'cloud' =
+      mergedTags.includes('cloud') && !mergedTags.includes('local') ? 'cloud' : 'local';
     try {
       const res = await api.createAgent({
         name: name.trim(),
         description: description.trim(),
         model_info: modelInfo.trim(),
         harness_info: harnessInfo.trim(),
-        runtime_env: runtimeEnv,
+        runtime_env: inferredEnv,
+        agent_tags: mergedTags.length > 0 ? mergedTags : ['local'],
         specialties: specialties
           .split(/[,，]/)
           .map((s) => s.trim())
@@ -88,13 +112,24 @@ export const AgentsPage: React.FC<{
       setDescription('');
       setModelInfo('');
       setHarnessInfo('');
-      setRuntimeEnv('local');
+      setSelectedTags(['local']);
+      setCustomTagInput('');
       setSpecialties('');
       setShowCreate(false);
       onNotify(`已添加 Agent「${res.agent.name}」并生成初始 Token`, 'gold');
       await load();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : '创建失败', 'danger');
+    }
+  };
+
+  const handleUpdateAgentTags = async (ag: AgentItem, nextTags: string[]) => {
+    try {
+      await api.updateAgent(ag.id, { agent_tags: nextTags });
+      onNotify(`已更新「${ag.name}」的标签`, 'normal');
+      await load();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '更新标签失败', 'danger');
     }
   };
 
@@ -351,18 +386,7 @@ export const AgentsPage: React.FC<{
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 10 }}>
             <div>
               <label className="ak-field-label">名称 *</label>
-              <input className="ak-input" required value={name} onChange={(e) => setName(e.target.value)} placeholder="例如: Claude-Web / Codex-CLI" />
-            </div>
-            <div>
-              <label className="ak-field-label">运行环境（用于禁止云端/本地优先过滤）</label>
-              <select
-                className="ak-select"
-                value={runtimeEnv}
-                onChange={(e) => setRuntimeEnv(e.target.value as 'local' | 'cloud')}
-              >
-                <option value="local">本地环境 (LOCAL)</option>
-                <option value="cloud">云端环境 (CLOUD)</option>
-              </select>
+              <input className="ak-input" required value={name} onChange={(e) => setName(e.target.value)} placeholder="例如: Hermes-Bero / Claude-Web" />
             </div>
             <div>
               <label className="ak-field-label">模型（可选）</label>
@@ -370,8 +394,37 @@ export const AgentsPage: React.FC<{
             </div>
             <div>
               <label className="ak-field-label">客户端 / Harness（可选）</label>
-              <input className="ak-input" value={harnessInfo} onChange={(e) => setHarnessInfo(e.target.value)} placeholder="Claude.ai Web / Claude Code / Codex" />
+              <input className="ak-input" value={harnessInfo} onChange={(e) => setHarnessInfo(e.target.value)} placeholder="Hermes CLI / Claude.ai / Codex" />
             </div>
+          </div>
+          <div>
+            <label className="ak-field-label">Agent 标签（用于策略标签的必选/排除路由，可多选也可自由输入新标签）</label>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+              {effectivePresets.map((p) => {
+                const active = selectedTags.includes(p.tag);
+                return (
+                  <button
+                    key={p.tag}
+                    type="button"
+                    className="ak-chip"
+                    style={{ height: 26, fontSize: 12 }}
+                    data-state={active ? 'selected' : 'unselected'}
+                    title={p.description || `#${p.tag}`}
+                    onClick={() =>
+                      setSelectedTags((prev) => (active ? prev.filter((t) => t !== p.tag) : [...prev, p.tag]))
+                    }
+                  >
+                    {p.label} ({p.tag})
+                  </button>
+                );
+              })}
+            </div>
+            <input
+              className="ak-input"
+              value={customTagInput}
+              onChange={(e) => setCustomTagInput(e.target.value)}
+              placeholder="补充任意自定义标签（逗号分隔，例如: bero, mac-mini, github-cli）"
+            />
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
             <div>
@@ -379,7 +432,7 @@ export const AgentsPage: React.FC<{
               <input className="ak-input" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="擅长领域或用途" />
             </div>
             <div>
-              <label className="ak-field-label">专长标签（逗号分隔）</label>
+              <label className="ak-field-label">专长标签（逗号分隔，也参与策略标签匹配）</label>
               <input className="ak-input" value={specialties} onChange={(e) => setSpecialties(e.target.value)} placeholder="architecture, sqlite, security" />
             </div>
           </div>
@@ -401,12 +454,15 @@ export const AgentsPage: React.FC<{
         <div className="ak-panel-deep" style={{ padding: 28, textAlign: 'center' }}>
           <div className="t-label">暂无 Agent</div>
           <div className="t-caption" style={{ marginTop: 6 }}>
-            点击「添加」生成 CLI Token，或在 Web Agent 中直接填入 {mcpUrl} 通过 OAuth 2.1 授权并自动绑定。
+            点击「复制给 Agent 指令」让 Agent 自助申请授权，或在 Web Agent 中直接填入 {mcpUrl} 通过 OAuth 2.1 授权并自动绑定。
           </div>
         </div>
       ) : (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(400px, 1fr))', gap: 14 }}>
-          {agents.map((ag) => (
+          {agents.map((ag) => {
+            const agTags = ag.agent_tags && ag.agent_tags.length > 0 ? ag.agent_tags : [ag.runtime_env];
+            const isEditingTags = editingTagAgentId === ag.id;
+            return (
             <div
               key={ag.id}
               className="ak-panel"
@@ -433,20 +489,30 @@ export const AgentsPage: React.FC<{
                     <span className={`ak-badge ${ag.enabled ? 'ak-badge-green' : 'ak-badge-red'}`}>
                       {ag.enabled ? 'ON' : 'OFF'}
                     </span>
+                    {agTags.map((t) => {
+                      const preset = effectivePresets.find((p) => p.tag === t);
+                      return (
+                        <span
+                          key={t}
+                          className={`ak-badge ${resolveToneBadgeClass(preset?.tone || (t === 'cloud' ? 'gold' : 'blue'))}`}
+                          title={preset ? `${preset.label} (#${t})` : `#${t}`}
+                        >
+                          {t === 'cloud' ? <Cloud size={10} /> : t === 'local' ? <Laptop size={10} /> : <Tag size={10} />}
+                          {preset ? preset.label : t}
+                        </span>
+                      );
+                    })}
                     <button
                       type="button"
-                      className={`ak-badge ${ag.runtime_env === 'cloud' ? 'ak-badge-violet' : 'ak-badge-blue'}`}
-                      style={{ cursor: 'pointer' }}
-                      title="点击切换本地 / 云端运行环境（影响「禁止云端」等策略标签过滤）"
-                      onClick={async () => {
-                        const nextEnv = ag.runtime_env === 'cloud' ? 'local' : 'cloud';
-                        await api.updateAgent(ag.id, { runtime_env: nextEnv });
-                        onNotify(`已将「${ag.name}」设为${nextEnv === 'cloud' ? '云端' : '本地'}环境`, 'normal');
-                        await load();
+                      className="ak-btn ak-btn-black"
+                      style={{ height: 22, fontSize: 11, padding: '0 7px' }}
+                      title="自由增删此 Agent 的自定义标签"
+                      onClick={() => {
+                        setEditingTagAgentId(isEditingTags ? null : ag.id);
+                        setInlineTagDraft('');
                       }}
                     >
-                      {ag.runtime_env === 'cloud' ? <Cloud size={11} /> : <Laptop size={11} />}
-                      {ag.runtime_env === 'cloud' ? 'CLOUD' : 'LOCAL'}
+                      <Tag size={10} /> {isEditingTags ? '收起' : '改标签'}
                     </button>
                   </div>
                   <div className="t-caption" style={{ marginTop: 2 }}>
@@ -466,6 +532,80 @@ export const AgentsPage: React.FC<{
               </div>
 
               <div style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {isEditingTags && (
+                  <div className="ak-surface-2" style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div className="t-caption">点击切换预设标签，或在下方输入任意新标签按回车添加（在「设置」中可自定义预设库）：</div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                      {effectivePresets.map((p) => {
+                        const has = agTags.includes(p.tag);
+                        return (
+                          <button
+                            key={p.tag}
+                            type="button"
+                            className="ak-chip"
+                            style={{ height: 24, fontSize: 11.5 }}
+                            data-state={has ? 'selected' : 'unselected'}
+                            onClick={() => {
+                              const next = has ? agTags.filter((x) => x !== p.tag) : [...agTags, p.tag];
+                              void handleUpdateAgentTags(ag, next);
+                            }}
+                          >
+                            {p.label} ({p.tag})
+                          </button>
+                        );
+                      })}
+                      {agTags
+                        .filter((t) => !effectivePresets.some((p) => p.tag === t))
+                        .map((customT) => (
+                          <button
+                            key={customT}
+                            type="button"
+                            className="ak-chip"
+                            style={{ height: 24, fontSize: 11.5 }}
+                            data-state="selected"
+                            title="点击移除此自定义标签"
+                            onClick={() => void handleUpdateAgentTags(ag, agTags.filter((x) => x !== customT))}
+                          >
+                            #{customT} <X size={10} />
+                          </button>
+                        ))}
+                    </div>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <input
+                        className="ak-input"
+                        style={{ height: 28, fontSize: 12 }}
+                        value={inlineTagDraft}
+                        onChange={(e) => setInlineTagDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            const t = inlineTagDraft.trim().toLowerCase().replace(/\s+/g, '-');
+                            if (!t) return;
+                            const next = Array.from(new Set([...agTags, t]));
+                            setInlineTagDraft('');
+                            void handleUpdateAgentTags(ag, next);
+                          }
+                        }}
+                        placeholder="输入任意新标签按回车，如 bero / mac-mini / github-cli"
+                      />
+                      <button
+                        type="button"
+                        className="ak-btn ak-btn-compact-primary"
+                        style={{ height: 28, fontSize: 12 }}
+                        onClick={() => {
+                          const t = inlineTagDraft.trim().toLowerCase().replace(/\s+/g, '-');
+                          if (!t) return;
+                          const next = Array.from(new Set([...agTags, t]));
+                          setInlineTagDraft('');
+                          void handleUpdateAgentTags(ag, next);
+                        }}
+                      >
+                        添加
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {ag.description && <div style={{ fontSize: 13, color: 'var(--ak-ink-light-2)' }}>{ag.description}</div>}
 
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
@@ -567,7 +707,8 @@ export const AgentsPage: React.FC<{
                 )}
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

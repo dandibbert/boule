@@ -28,6 +28,7 @@ class CreateAgentPayload(BaseModel):
     model_info: str = ""
     harness_info: str = ""
     runtime_env: str = "local"
+    agent_tags: list[str] | None = None
     specialties: list[str] = Field(default_factory=list)
     issue_initial_token: bool = True
 
@@ -38,6 +39,7 @@ class UpdateAgentPayload(BaseModel):
     model_info: str | None = None
     harness_info: str | None = None
     runtime_env: str | None = None
+    agent_tags: list[str] | None = None
     specialties: list[str] | None = None
     enabled: bool | None = None
 

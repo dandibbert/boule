@@ -16,9 +16,9 @@ import {
   Users,
   Wrench,
 } from 'lucide-react';
-import { api, type AgentItem, type CardSummary, type PolicyTagConfig } from '../lib/api';
+import { api, type AgentItem, type CardSummary, type CardTypeConfig, type PolicyTagConfig } from '../lib/api';
 import { clearDraft, extractAssetIds, loadDraft, saveDraft } from '../lib/drafts';
-import { CARD_TYPE_LABELS, formatTime, SWIMLANES } from '../lib/format';
+import { DEFAULT_CARD_TYPES, formatTime, SWIMLANES } from '../lib/format';
 import { loadInboxMode, saveInboxMode, type InboxMode, type UiMode } from '../lib/prefs';
 import { MarkdownEditor } from '../components/MarkdownEditor';
 
@@ -27,6 +27,7 @@ const DRAFT_KEY = 'inbox_primary';
 export const InboxPage: React.FC<{
   uiMode: UiMode;
   policyTags?: PolicyTagConfig[];
+  cardTypes?: CardTypeConfig[];
   ownerContextProfile?: string;
   defaultIncludeOwnerContext?: boolean;
   onOpenCard: (cardId: string) => void;
@@ -34,15 +35,17 @@ export const InboxPage: React.FC<{
 }> = ({
   uiMode,
   policyTags = [],
+  cardTypes,
   ownerContextProfile = '',
   defaultIncludeOwnerContext = false,
   onOpenCard,
   onNotify,
 }) => {
+  const effectiveTypes = cardTypes && cardTypes.length > 0 ? cardTypes : DEFAULT_CARD_TYPES;
   const [inboxMode, setInboxMode] = useState<InboxMode>(() => loadInboxMode());
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
-  const [cardType, setCardType] = useState<'unclassified' | 'question' | 'requirement' | 'idea'>('unclassified');
+  const [cardType, setCardType] = useState<string>('unclassified');
   const [executionMode, setExecutionMode] = useState<'research' | 'task'>('research');
   const [includeOwnerContext, setIncludeOwnerContext] = useState<boolean>(defaultIncludeOwnerContext);
   const [selectedPolicyTags, setSelectedPolicyTags] = useState<string[]>([]);
@@ -73,11 +76,19 @@ export const InboxPage: React.FC<{
   };
 
   const togglePolicyTag = (tag: string) => {
+    const pt = policyTags.find((p) => p.tag === tag);
     setSelectedPolicyTags((prev) => {
       const exists = prev.includes(tag);
       const next = exists ? prev.filter((t) => t !== tag) : [...prev, tag];
-      if (!exists && tag === 'code-task') {
-        setExecutionMode('task');
+      if (!exists && pt) {
+        if (pt.auto_execution_mode === 'task' || tag === 'code-task') {
+          setExecutionMode('task');
+        } else if (pt.auto_execution_mode === 'research') {
+          setExecutionMode('research');
+        }
+        if (pt.auto_include_owner_context) {
+          setIncludeOwnerContext(true);
+        }
       }
       return next;
     });
@@ -521,11 +532,11 @@ export const InboxPage: React.FC<{
                   <select
                     className="ak-select"
                     value={cardType}
-                    onChange={(e) => setCardType(e.target.value as typeof cardType)}
+                    onChange={(e) => setCardType(e.target.value)}
                   >
-                    {Object.entries(CARD_TYPE_LABELS).map(([k, v]) => (
-                      <option key={k} value={k}>
-                        {v}
+                    {effectiveTypes.map((ct) => (
+                      <option key={ct.key} value={ct.key}>
+                        {ct.label}
                       </option>
                     ))}
                   </select>

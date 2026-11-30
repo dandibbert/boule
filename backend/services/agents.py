@@ -67,13 +67,19 @@ def _serialize_agent(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, An
         "SELECT COUNT(*) AS c FROM replies WHERE agent_id = ?", (row["id"],)
     ).fetchone()["c"]
 
+    raw_env = row["runtime_env"] if "runtime_env" in row.keys() else "local"
+    raw_atags = json.loads(row["agent_tags_json"] or "[]") if "agent_tags_json" in row.keys() else []
+    if not raw_atags and raw_env:
+        raw_atags = [raw_env]
+
     return {
         "id": row["id"],
         "name": row["name"],
         "description": row["description"],
         "model_info": row["model_info"],
         "harness_info": row["harness_info"],
-        "runtime_env": row["runtime_env"] if "runtime_env" in row.keys() else "local",
+        "runtime_env": raw_env,
+        "agent_tags": raw_atags,
         "specialties": json.loads(row["specialties_json"] or "[]"),
         "enabled": bool(row["enabled"]),
         "last_seen_at": row["last_seen_at"],
@@ -84,6 +90,14 @@ def _serialize_agent(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, An
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
+
+
+def _normalize_agent_tags(tags: list[str] | None) -> list[str]:
+    return list(
+        dict.fromkeys(
+            [str(t).strip().lower().replace(" ", "-") for t in (tags or []) if str(t).strip()]
+        )
+    )[:20]
 
 
 def list_agents() -> list[dict[str, Any]]:
@@ -107,6 +121,7 @@ def create_agent(
     harness_info: str = "",
     specialties: list[str] | None = None,
     runtime_env: str = "local",
+    agent_tags: list[str] | None = None,
     issue_initial_token: bool = True,
 ) -> dict[str, Any]:
     name = (name or "").strip()
@@ -114,6 +129,16 @@ def create_agent(
         raise validation_error("Agent name is required")
     if runtime_env not in ("local", "cloud"):
         raise validation_error("runtime_env must be 'local' or 'cloud'")
+    norm_atags = _normalize_agent_tags(agent_tags)
+    if not norm_atags:
+        norm_atags = [runtime_env]
+    # Keep legacy runtime_env column consistent with tags when tags specify cloud/local
+    eff_env = runtime_env
+    if "cloud" in norm_atags and "local" not in norm_atags:
+        eff_env = "cloud"
+    elif "local" in norm_atags and "cloud" not in norm_atags:
+        eff_env = "local"
+
     agent_id = new_id("agt")
     now = utc_now_iso()
     specs = [s.strip() for s in (specialties or []) if s and s.strip()]
@@ -125,9 +150,9 @@ def create_agent(
             """
             INSERT INTO agents (
                 id, name, description, model_info, harness_info, runtime_env,
-                specialties_json, enabled, created_at, updated_at
+                agent_tags_json, specialties_json, enabled, created_at, updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
             """,
             (
                 agent_id,
@@ -135,7 +160,8 @@ def create_agent(
                 description.strip(),
                 model_info.strip(),
                 harness_info.strip(),
-                runtime_env,
+                eff_env,
+                json.dumps(norm_atags, ensure_ascii=False),
                 json.dumps(specs, ensure_ascii=False),
                 now,
                 now,
@@ -152,7 +178,15 @@ def create_agent(
                 (cred_id, agent_id, tok_hash, tok_prefix, now),
             )
             issued_token = raw_tok
-        record_audit(conn, "owner", "owner", "create_agent", "agent", agent_id, {"name": name, "runtime_env": runtime_env})
+        record_audit(
+            conn,
+            "owner",
+            "owner",
+            "create_agent",
+            "agent",
+            agent_id,
+            {"name": name, "runtime_env": eff_env, "agent_tags": norm_atags},
+        )
         row = conn.execute("SELECT * FROM agents WHERE id = ?", (agent_id,)).fetchone()
         result = _serialize_agent(conn, row)
 
@@ -171,6 +205,7 @@ def update_agent(
     model_info: str | None = None,
     harness_info: str | None = None,
     runtime_env: str | None = None,
+    agent_tags: list[str] | None = None,
     specialties: list[str] | None = None,
     enabled: bool | None = None,
 ) -> dict[str, Any]:
@@ -186,9 +221,28 @@ def update_agent(
         new_desc = description.strip() if description is not None else row["description"]
         new_model = model_info.strip() if model_info is not None else row["model_info"]
         new_harness = harness_info.strip() if harness_info is not None else row["harness_info"]
+
+        existing_tags = json.loads(row["agent_tags_json"] or "[]") if "agent_tags_json" in row.keys() else []
+        if not existing_tags and row["runtime_env"]:
+            existing_tags = [row["runtime_env"]]
+
         new_env = row["runtime_env"] if runtime_env is None else runtime_env
         if new_env not in ("local", "cloud"):
             raise validation_error("runtime_env must be 'local' or 'cloud'")
+
+        if agent_tags is not None:
+            new_tags = _normalize_agent_tags(agent_tags)
+            if "cloud" in new_tags and "local" not in new_tags:
+                new_env = "cloud"
+            elif "local" in new_tags and "cloud" not in new_tags:
+                new_env = "local"
+        elif runtime_env is not None and runtime_env != row["runtime_env"]:
+            # Sync legacy runtime_env toggle into agent_tags cleanly
+            filtered = [t for t in existing_tags if t not in ("local", "cloud")]
+            new_tags = [runtime_env, *filtered]
+        else:
+            new_tags = existing_tags
+
         new_specs = (
             json.dumps([s.strip() for s in specialties if s and s.strip()], ensure_ascii=False)
             if specialties is not None
@@ -200,10 +254,21 @@ def update_agent(
             """
             UPDATE agents
             SET name = ?, description = ?, model_info = ?, harness_info = ?, runtime_env = ?,
-                specialties_json = ?, enabled = ?, updated_at = ?
+                agent_tags_json = ?, specialties_json = ?, enabled = ?, updated_at = ?
             WHERE id = ?
             """,
-            (new_name, new_desc, new_model, new_harness, new_env, new_specs, new_enabled, now, agent_id),
+            (
+                new_name,
+                new_desc,
+                new_model,
+                new_harness,
+                new_env,
+                json.dumps(new_tags, ensure_ascii=False),
+                new_specs,
+                new_enabled,
+                now,
+                agent_id,
+            ),
         )
 
         # §3.4 & Errata E2: Disabling an agent MUST hard-invalidate all its claimed leases!

@@ -19,8 +19,14 @@ import {
   Users,
   Wrench,
 } from 'lucide-react';
-import { api, ApiError, type CardSummary, type PolicyTagConfig } from '../lib/api';
-import { CARD_TYPE_LABELS, formatRemainingMinutes, PRIORITY_META, SWIMLANES } from '../lib/format';
+import { api, ApiError, type CardSummary, type CardTypeConfig, type PolicyTagConfig } from '../lib/api';
+import {
+  DEFAULT_CARD_TYPES,
+  formatRemainingMinutes,
+  PRIORITY_META,
+  resolveCardTypeLabel,
+  SWIMLANES,
+} from '../lib/format';
 import type { UiMode } from '../lib/prefs';
 import { PreemptionDialog, type PreemptionPromptState } from '../components/PreemptionDialog';
 
@@ -36,19 +42,24 @@ const LANE_ICONS: Record<string, React.ReactNode> = {
 export const BoardPage: React.FC<{
   uiMode: UiMode;
   policyTags?: PolicyTagConfig[];
+  cardTypes?: CardTypeConfig[];
   onOpenCard: (cardId: string) => void;
   onNotify: (msg: string, tone?: 'normal' | 'gold' | 'danger') => void;
-}> = ({ uiMode, policyTags = [], onOpenCard, onNotify }) => {
+}> = ({ uiMode, policyTags = [], cardTypes, onOpenCard, onNotify }) => {
   const [cards, setCards] = useState<CardSummary[]>([]);
+  const [knownTags, setKnownTags] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
+  const [execFilter, setExecFilter] = useState<'' | 'research' | 'task'>('');
+  const [ctxOnlyFilter, setCtxOnlyFilter] = useState(false);
   const [tagFilter, setTagFilter] = useState('');
   const [showArchived, setShowArchived] = useState(false);
   const [dragCardId, setDragCardId] = useState<string | null>(null);
   const [preemptPrompt, setPreemptPrompt] = useState<PreemptionPromptState | null>(null);
 
   const isIcon = uiMode === 'icon';
+  const effectiveTypes = cardTypes && cardTypes.length > 0 ? cardTypes : DEFAULT_CARD_TYPES;
 
   const loadCards = async () => {
     setLoading(true);
@@ -56,10 +67,18 @@ export const BoardPage: React.FC<{
       const res = await api.listCards({
         search: search.trim() || undefined,
         card_type: typeFilter || undefined,
+        execution_mode: execFilter || undefined,
+        include_owner_context: ctxOnlyFilter ? true : undefined,
         tag: tagFilter.trim() || undefined,
         include_archived: true,
       });
       setCards(res.cards);
+      const discovered = Array.from(
+        new Set(res.cards.flatMap((c) => c.tags.map((t) => t.trim().toLowerCase())).filter(Boolean)),
+      );
+      if (discovered.length > 0) {
+        setKnownTags((prev) => Array.from(new Set([...prev, ...discovered])));
+      }
     } catch (e) {
       onNotify(e instanceof Error ? e.message : '加载看板失败', 'danger');
     } finally {
@@ -69,14 +88,14 @@ export const BoardPage: React.FC<{
 
   useEffect(() => {
     void loadCards();
-  }, [typeFilter]);
+  }, [typeFilter, execFilter, ctxOnlyFilter, tagFilter]);
 
   useEffect(() => {
     const timer = setInterval(() => {
       void loadCards();
     }, 30000);
     return () => clearInterval(timer);
-  }, [search, typeFilter, tagFilter]);
+  }, [search, typeFilter, execFilter, ctxOnlyFilter, tagFilter]);
 
   const handleDropOnLane = async (targetLane: string) => {
     if (!dragCardId) return;
@@ -150,75 +169,161 @@ export const BoardPage: React.FC<{
 
   const visibleLanes = showArchived ? SWIMLANES : SWIMLANES.filter((l) => l.id !== 'archived');
   const archivedCount = cards.filter((c) => c.swimlane === 'archived').length;
+  const policyTagSet = new Set(policyTags.map((p) => p.tag.toLowerCase()));
+  const extraBoardTags = knownTags.filter((t) => !policyTagSet.has(t)).slice(0, 12);
+  const hasAnyFilter = Boolean(search.trim() || typeFilter || execFilter || ctxOnlyFilter || tagFilter.trim());
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       {/* Filter Control Strip */}
-      <div className="ak-panel" style={{ padding: '10px 14px', display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-        <div style={{ position: 'relative', flex: '1 1 220px', maxWidth: 360 }}>
+      <div className="ak-panel" style={{ padding: '10px 14px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+          <div style={{ position: 'relative', flex: '1 1 220px', maxWidth: 360 }}>
+            <input
+              className="ak-input"
+              style={{ paddingLeft: 32 }}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void loadCards();
+              }}
+              placeholder="搜索标题、内容、回复、标签..."
+            />
+            <Search
+              size={14}
+              style={{ position: 'absolute', left: 10, top: 11, color: 'var(--ak-ink-disabled)', pointerEvents: 'none' }}
+            />
+          </div>
+
+          <select
+            className="ak-select"
+            style={{ width: 126 }}
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value)}
+          >
+            <option value="">全部分类</option>
+            {effectiveTypes.map((ct) => (
+              <option key={ct.key} value={ct.key}>
+                {ct.label}
+              </option>
+            ))}
+          </select>
+
           <input
             className="ak-input"
-            style={{ paddingLeft: 32 }}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            style={{ width: 140 }}
+            value={tagFilter}
+            onChange={(e) => setTagFilter(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') void loadCards();
             }}
-            placeholder="搜索标题、内容、回复、标签..."
+            placeholder="#标签筛选"
           />
-          <Search
-            size={14}
-            style={{ position: 'absolute', left: 10, top: 11, color: 'var(--ak-ink-disabled)', pointerEvents: 'none' }}
-          />
+
+          <button
+            type="button"
+            className="ak-btn ak-btn-compact-primary"
+            title="刷新看板"
+            onClick={() => void loadCards()}
+          >
+            <RefreshCw size={13} />
+            {!isIcon && '刷新'}
+          </button>
+
+          {hasAnyFilter && (
+            <button
+              type="button"
+              className="ak-btn ak-btn-black"
+              style={{ height: 30, fontSize: 12 }}
+              onClick={() => {
+                setSearch('');
+                setTypeFilter('');
+                setExecFilter('');
+                setCtxOnlyFilter(false);
+                setTagFilter('');
+              }}
+            >
+              重置筛选
+            </button>
+          )}
+
+          <span style={{ flex: 1 }} />
+
+          <button
+            type="button"
+            className="ak-chip"
+            data-state={showArchived ? 'selected' : 'unselected'}
+            title="显示或隐藏已归档卡片"
+            onClick={() => setShowArchived((v) => !v)}
+          >
+            <Archive size={13} />
+            {!isIcon && '已归档'} ({archivedCount})
+          </button>
         </div>
 
-        <select
-          className="ak-select"
-          style={{ width: 120 }}
-          value={typeFilter}
-          onChange={(e) => setTypeFilter(e.target.value)}
-        >
-          <option value="">全部类型</option>
-          {Object.entries(CARD_TYPE_LABELS).map(([k, v]) => (
-            <option key={k} value={k}>
-              {v}
-            </option>
-          ))}
-        </select>
+        {/* Dynamic Quick-Filter Chips */}
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+          <button
+            type="button"
+            className="ak-chip"
+            style={{ height: 24, fontSize: 11.5 }}
+            data-state={execFilter === 'research' ? 'selected' : 'unselected'}
+            onClick={() => setExecFilter((v) => (v === 'research' ? '' : 'research'))}
+          >
+            调研/Spec
+          </button>
+          <button
+            type="button"
+            className="ak-chip"
+            style={{ height: 24, fontSize: 11.5 }}
+            data-state={execFilter === 'task' ? 'selected' : 'unselected'}
+            onClick={() => setExecFilter((v) => (v === 'task' ? '' : 'task'))}
+          >
+            <Wrench size={11} /> 执行任务
+          </button>
+          <button
+            type="button"
+            className="ak-chip"
+            style={{ height: 24, fontSize: 11.5 }}
+            data-state={ctxOnlyFilter ? 'on' : 'off'}
+            onClick={() => setCtxOnlyFilter((v) => !v)}
+          >
+            <UserCheck size={11} /> 带个人上下文
+          </button>
 
-        <input
-          className="ak-input"
-          style={{ width: 140 }}
-          value={tagFilter}
-          onChange={(e) => setTagFilter(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') void loadCards();
-          }}
-          placeholder="#标签"
-        />
+          {policyTags.map((pt) => {
+            const active = tagFilter.toLowerCase() === pt.tag.toLowerCase();
+            return (
+              <button
+                key={pt.tag}
+                type="button"
+                className="ak-chip"
+                style={{ height: 24, fontSize: 11.5 }}
+                data-state={active ? 'selected' : 'unselected'}
+                title={pt.description || pt.directive || `#${pt.tag}`}
+                onClick={() => setTagFilter((cur) => (cur.toLowerCase() === pt.tag.toLowerCase() ? '' : pt.tag))}
+              >
+                {pt.label}
+              </button>
+            );
+          })}
 
-        <button
-          type="button"
-          className="ak-btn ak-btn-compact-primary"
-          title="刷新看板"
-          onClick={() => void loadCards()}
-        >
-          <RefreshCw size={13} />
-          {!isIcon && '刷新'}
-        </button>
-
-        <span style={{ flex: 1 }} />
-
-        <button
-          type="button"
-          className="ak-chip"
-          data-state={showArchived ? 'selected' : 'unselected'}
-          title="显示或隐藏已归档卡片"
-          onClick={() => setShowArchived((v) => !v)}
-        >
-          <Archive size={13} />
-          {!isIcon && '已归档'} ({archivedCount})
-        </button>
+          {extraBoardTags.map((t) => {
+            const active = tagFilter.toLowerCase() === t;
+            return (
+              <button
+                key={t}
+                type="button"
+                className="ak-chip"
+                style={{ height: 24, fontSize: 11.5 }}
+                data-state={active ? 'selected' : 'unselected'}
+                onClick={() => setTagFilter((cur) => (cur.toLowerCase() === t ? '' : t))}
+              >
+                #{t}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Dynamic Swimlane Columns */}
@@ -286,7 +391,9 @@ export const BoardPage: React.FC<{
                                 <UserCheck size={11} /> {!isIcon && '个人上下文'}
                               </span>
                             )}
-                            {!isIcon && <span className="ak-badge">{CARD_TYPE_LABELS[card.card_type]}</span>}
+                            {!isIcon && (
+                              <span className="ak-badge">{resolveCardTypeLabel(card.card_type, effectiveTypes)}</span>
+                            )}
                             {pri && (
                               <span className="ak-badge" style={{ color: pri.color, borderColor: pri.color }}>
                                 {pri.label}

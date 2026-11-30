@@ -47,10 +47,32 @@ export const SWIMLANES = [
 
 export const CARD_TYPE_LABELS: Record<string, string> = {
   unclassified: '未分类',
-  question: '问题',
+  question: '疑问',
   requirement: '需求',
   idea: '想法',
 };
+
+export const DEFAULT_CARD_TYPES = [
+  { key: 'unclassified', label: '未分类', tone: 'blue' as const },
+  { key: 'question', label: '疑问', tone: 'violet' as const },
+  { key: 'requirement', label: '需求', tone: 'gold' as const },
+  { key: 'idea', label: '想法', tone: 'green' as const },
+];
+
+export function resolveCardTypeLabel(
+  key: string,
+  cardTypes?: { key: string; label: string }[],
+): string {
+  const found = cardTypes?.find((t) => t.key === key);
+  if (found) return found.label;
+  return CARD_TYPE_LABELS[key] || key;
+}
+
+export function resolveToneBadgeClass(tone?: string): string {
+  if (!tone) return 'ak-badge-blue';
+  if (tone === 'danger') return 'ak-badge-red';
+  return `ak-badge-${tone}`;
+}
 
 export const PRIORITY_META: Record<string, { label: string; color: string }> = {
   low: { label: 'LOW', color: 'var(--ak-tier-2)' },

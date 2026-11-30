@@ -134,6 +134,8 @@ def owner_list_cards(
     swimlane: str | None = Query(default=None),
     tag: str | None = Query(default=None),
     card_type: str | None = Query(default=None),
+    execution_mode: str | None = Query(default=None),
+    include_owner_context: bool | None = Query(default=None),
     include_archived: bool = Query(default=True),
     _owner: OwnerPrincipal = Depends(require_owner),
 ) -> dict[str, Any]:
@@ -143,6 +145,8 @@ def owner_list_cards(
             swimlane=swimlane,
             tag=tag,
             card_type=card_type,
+            execution_mode=execution_mode,
+            include_owner_context=include_owner_context,
             include_archived=include_archived,
         )
     }

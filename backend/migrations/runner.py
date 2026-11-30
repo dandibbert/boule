@@ -6,6 +6,7 @@ import json
 import sqlite3
 from pathlib import Path
 
+from backend.config import get_config
 from backend.database import utc_now_iso, write_transaction
 
 DEFAULT_SETTINGS: dict[str, object] = {
@@ -25,45 +26,78 @@ DEFAULT_SETTINGS: dict[str, object] = {
         "include_sources": True,
         "show_brand": False,
     },
+    "agent_tag_presets": [
+        {"tag": "local", "label": "本地环境", "description": "运行在 Owner 本地或自有服务器，具备本地文件与工具链访问权限", "tone": "blue"},
+        {"tag": "cloud", "label": "云端环境", "description": "托管在外部云端的 Web / API Agent", "tone": "gold"},
+        {"tag": "trusted", "label": "高信任", "description": "允许接触个人仓库或执行敏感操作", "tone": "green"},
+        {"tag": "gpu", "label": "GPU 算力", "description": "具备本地 GPU / 推理算力环境", "tone": "violet"},
+        {"tag": "read-only", "label": "仅只读", "description": "仅用于调研与评审，不做本地修改", "tone": "orange"},
+    ],
+    "card_types": [
+        {"key": "unclassified", "label": "未分类", "tone": "blue"},
+        {"key": "question", "label": "疑问", "tone": "violet"},
+        {"key": "requirement", "label": "需求", "tone": "gold"},
+        {"key": "idea", "label": "想法", "tone": "green"},
+    ],
     "policy_tags": [
         {
             "tag": "no-cloud",
             "label": "禁止云端",
-            "description": "仅限本地环境 Agent 发现与认领，云端 Agent 不可见",
+            "description": "排除带 cloud 标签的 Agent，仅允许非云端 Agent 发现与认领",
+            "require_agent_tags": [],
+            "exclude_agent_tags": ["cloud"],
             "exclude_envs": ["cloud"],
             "directive": "[环境约束] 本任务仅限本地环境 Agent 接收与执行，禁止云端 Agent 认领。",
+            "auto_execution_mode": None,
+            "auto_include_owner_context": False,
             "tone": "danger",
         },
         {
             "tag": "local-preferred",
             "label": "本地优先",
             "description": "优先由本地 Agent 接收，云端 Agent 按自身条件自主决定跳过",
+            "require_agent_tags": [],
+            "exclude_agent_tags": [],
             "exclude_envs": [],
             "directive": "[路由偏好] 本任务优先由本地环境 Agent 处理；如果你运行在云端环境且无法访问本地代码库或工具链，请直接跳过。",
+            "auto_execution_mode": None,
+            "auto_include_owner_context": False,
             "tone": "blue",
         },
         {
             "tag": "code-task",
             "label": "代码/执行任务",
-            "description": "非 Spec 型执行任务（改代码、调试、运行脚本等）",
+            "description": "非 Spec 型执行任务（改代码、调试、运行脚本等），勾选自动切换为执行任务模式",
+            "require_agent_tags": [],
+            "exclude_agent_tags": [],
             "exclude_envs": [],
             "directive": "[非 Spec 执行任务] 本卡片为直接执行类任务，不限于纯调研或 Spec；请在授权范围内完成改动或操作，并在回复中清晰汇报变更文件、验证命令与结果摘要。",
+            "auto_execution_mode": "task",
+            "auto_include_owner_context": False,
             "tone": "gold",
         },
         {
             "tag": "one-off-cleanup",
             "label": "一次性清理",
             "description": "任务完成后自动提醒 Agent 删除本地生成的临时文件与脚本",
+            "require_agent_tags": [],
+            "exclude_agent_tags": [],
             "exclude_envs": [],
             "directive": "[一次性清理约束] 本任务为一次性执行：完成后务必删除本次在本地生成的全部临时脚本、中间产物、下载缓存与测试文件，不要在本地残留任何文件，仅将最终结果提交到 Boule。",
+            "auto_execution_mode": None,
+            "auto_include_owner_context": False,
             "tone": "orange",
         },
         {
             "tag": "no-git-push",
             "label": "仅改本地不推送",
             "description": "允许本地修改与测试，但禁止 push / PR / 部署",
+            "require_agent_tags": [],
+            "exclude_agent_tags": [],
             "exclude_envs": [],
             "directive": "[仓库边界] 允许在本地修改代码并运行测试，但严禁执行 git push、创建 PR 或部署到生产环境，交由 Owner 审阅后决定。",
+            "auto_execution_mode": None,
+            "auto_include_owner_context": False,
             "tone": "violet",
         },
     ],
@@ -396,7 +430,148 @@ def _seed_default_settings(conn: sqlite3.Connection) -> None:
         )
 
 
+def _apply_migration_6(db_path: Path) -> None:
+    """Migration v6:
+    1. Add agents.agent_tags_json and backfill from runtime_env so all Agent tags are customizable.
+    2. Safely rebuild cards & replies tables to remove hardcoded card_type CHECK constraints
+       per SQLite's official 12-step ALTER TABLE procedure (PRAGMA foreign_keys = OFF outside tx).
+    """
+    cfg = get_config()
+    conn = sqlite3.connect(str(db_path), timeout=cfg.sqlite_busy_timeout_ms / 1000.0, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute(f"PRAGMA busy_timeout = {cfg.sqlite_busy_timeout_ms}")
+        conn.execute("PRAGMA foreign_keys = OFF")
+        conn.execute("BEGIN IMMEDIATE")
+
+        # Re-check inside lock
+        exists = conn.execute("SELECT 1 FROM schema_migrations WHERE version = 6").fetchone()
+        if exists is not None:
+            conn.execute("ROLLBACK")
+            return
+
+        # 1. agents.agent_tags_json
+        ag_cols = {row["name"] for row in conn.execute("PRAGMA table_info(agents)").fetchall()}
+        if "agent_tags_json" not in ag_cols:
+            conn.execute("ALTER TABLE agents ADD COLUMN agent_tags_json TEXT NOT NULL DEFAULT '[]'")
+        conn.execute(
+            """
+            UPDATE agents
+            SET agent_tags_json = json_array(runtime_env)
+            WHERE agent_tags_json IS NULL OR agent_tags_json = '' OR agent_tags_json = '[]'
+            """
+        )
+
+        # 2. Rebuild cards without hardcoded card_type CHECK constraint
+        conn.execute(
+            """
+            CREATE TABLE cards_v6 (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL DEFAULT '',
+                current_revision_id TEXT,
+                card_type TEXT NOT NULL DEFAULT 'unclassified',
+                tags_json TEXT NOT NULL DEFAULT '[]',
+                priority TEXT CHECK (priority IS NULL OR priority IN ('low', 'medium', 'high', 'critical')),
+                auto_research_enabled INTEGER NOT NULL DEFAULT 1 CHECK (auto_research_enabled IN (0, 1)),
+                auto_review_limit_override INTEGER CHECK (auto_review_limit_override IS NULL OR auto_review_limit_override = -1 OR auto_review_limit_override > 0),
+                force_second_opinion_override INTEGER CHECK (force_second_opinion_override IS NULL OR force_second_opinion_override IN (0, 1)),
+                adopted_reply_id TEXT,
+                archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
+                archived_at TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                execution_mode TEXT NOT NULL DEFAULT 'research' CHECK (execution_mode IN ('research', 'task')),
+                eligible_agent_ids_json TEXT,
+                include_owner_context INTEGER NOT NULL DEFAULT 0 CHECK (include_owner_context IN (0, 1))
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO cards_v6 (
+                id, title, current_revision_id, card_type, tags_json, priority,
+                auto_research_enabled, auto_review_limit_override, force_second_opinion_override,
+                adopted_reply_id, archived, archived_at, created_at, updated_at,
+                execution_mode, eligible_agent_ids_json, include_owner_context
+            )
+            SELECT
+                id, title, current_revision_id, card_type, tags_json, priority,
+                auto_research_enabled, auto_review_limit_override, force_second_opinion_override,
+                adopted_reply_id, archived, archived_at, created_at, updated_at,
+                execution_mode, eligible_agent_ids_json, include_owner_context
+            FROM cards
+            """
+        )
+        conn.execute("DROP TABLE cards")
+        conn.execute("ALTER TABLE cards_v6 RENAME TO cards")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_cards_archived ON cards(archived)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_cards_updated_at ON cards(updated_at)")
+
+        # 3. Rebuild replies without hardcoded suggested_card_type CHECK constraint
+        conn.execute(
+            """
+            CREATE TABLE replies_v6 (
+                id TEXT PRIMARY KEY,
+                work_item_id TEXT NOT NULL UNIQUE REFERENCES work_items(id),
+                round_id TEXT NOT NULL REFERENCES rounds(id),
+                card_id TEXT NOT NULL REFERENCES cards(id),
+                agent_id TEXT NOT NULL REFERENCES agents(id),
+                title TEXT NOT NULL DEFAULT '',
+                content TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK (kind IN ('solution', 'spec', 'research', 'review', 'synthesis')),
+                confidence TEXT CHECK (confidence IS NULL OR confidence IN ('high', 'need_second_opinion')),
+                uncertainties_json TEXT NOT NULL DEFAULT '[]',
+                sources_json TEXT NOT NULL DEFAULT '[]',
+                suggested_card_title TEXT,
+                suggested_card_type TEXT,
+                suggested_tags_json TEXT,
+                idempotency_key TEXT NOT NULL,
+                request_digest TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                UNIQUE(agent_id, work_item_id, idempotency_key)
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO replies_v6 (
+                id, work_item_id, round_id, card_id, agent_id, title, content, kind,
+                confidence, uncertainties_json, sources_json, suggested_card_title,
+                suggested_card_type, suggested_tags_json, idempotency_key, request_digest, created_at
+            )
+            SELECT
+                id, work_item_id, round_id, card_id, agent_id, title, content, kind,
+                confidence, uncertainties_json, sources_json, suggested_card_title,
+                suggested_card_type, suggested_tags_json, idempotency_key, request_digest, created_at
+            FROM replies
+            """
+        )
+        conn.execute("DROP TABLE replies")
+        conn.execute("ALTER TABLE replies_v6 RENAME TO replies")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_replies_card_id ON replies(card_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_replies_round_id ON replies(round_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_replies_agent_id ON replies(agent_id)")
+
+        conn.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (6, ?)",
+            (utc_now_iso(),),
+        )
+        conn.execute("COMMIT")
+        conn.execute("PRAGMA foreign_keys = ON")
+        fk_errors = conn.execute("PRAGMA foreign_key_check").fetchall()
+        if fk_errors:
+            raise RuntimeError(f"Foreign key check failed after Migration v6: {fk_errors}")
+    except Exception:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.close()
+
+
 def run_migrations(db_path: Path | None = None) -> None:
+    resolved_db = db_path or get_config().db_path
+    need_v6 = False
     with write_transaction(db_path) as conn:
         conn.execute(
             """
@@ -426,3 +601,7 @@ def run_migrations(db_path: Path | None = None) -> None:
                 (version, utc_now_iso()),
             )
         _seed_default_settings(conn)
+        need_v6 = 6 not in applied
+
+    if need_v6:
+        _apply_migration_6(resolved_db)

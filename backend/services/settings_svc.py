@@ -24,11 +24,46 @@ from backend.migrations.runner import DEFAULT_SETTINGS
 PUBLIC_SETTING_KEYS = tuple(DEFAULT_SETTINGS.keys())
 
 
+def _normalize_policy_tag_item(item: dict[str, Any]) -> dict[str, Any]:
+    tag_key = str(item.get("tag") or "").strip().lower()
+    label = str(item.get("label") or "").strip() or tag_key
+    raw_excl_envs = [str(e).strip().lower() for e in (item.get("exclude_envs") or []) if str(e).strip()]
+    raw_excl_tags = [str(t).strip().lower() for t in (item.get("exclude_agent_tags") or []) if str(t).strip()]
+    # Merge legacy exclude_envs into exclude_agent_tags seamlessly
+    excl_tags = list(dict.fromkeys([*raw_excl_tags, *raw_excl_envs]))
+    req_tags = list(
+        dict.fromkeys(
+            [str(t).strip().lower() for t in (item.get("require_agent_tags") or []) if str(t).strip()]
+        )
+    )
+    tone = str(item.get("tone") or "blue")
+    if tone not in ("blue", "gold", "orange", "danger", "violet", "green"):
+        tone = "blue"
+    auto_exec = item.get("auto_execution_mode")
+    if auto_exec not in (None, "", "research", "task"):
+        auto_exec = None
+    if auto_exec == "":
+        auto_exec = None
+    return {
+        "tag": tag_key,
+        "label": label,
+        "description": str(item.get("description") or "").strip(),
+        "require_agent_tags": req_tags,
+        "exclude_agent_tags": excl_tags,
+        "exclude_envs": [e for e in excl_tags if e in ("local", "cloud")],
+        "directive": str(item.get("directive") or "").strip(),
+        "auto_execution_mode": auto_exec,
+        "auto_include_owner_context": bool(item.get("auto_include_owner_context", False)),
+        "tone": tone,
+    }
+
+
 def get_setting_conn(conn: sqlite3.Connection, key: str) -> Any:
     row = conn.execute("SELECT value_json FROM settings WHERE key = ?", (key,)).fetchone()
-    if row is None:
-        return DEFAULT_SETTINGS.get(key)
-    return json.loads(row["value_json"])
+    val = DEFAULT_SETTINGS.get(key) if row is None else json.loads(row["value_json"])
+    if key == "policy_tags" and isinstance(val, list):
+        return [_normalize_policy_tag_item(item) for item in val if isinstance(item, dict)]
+    return val
 
 
 def get_all_settings() -> dict[str, Any]:
@@ -90,6 +125,57 @@ def update_settings(updates: dict[str, Any]) -> dict[str, Any]:
             if not isinstance(ep, dict):
                 raise validation_error("export_prefs must be an object")
 
+        if "agent_tag_presets" in updates:
+            presets = updates["agent_tag_presets"]
+            if not isinstance(presets, list):
+                raise validation_error("agent_tag_presets must be a list")
+            cleaned_presets: list[dict[str, Any]] = []
+            seen_atags: set[str] = set()
+            for item in presets:
+                if not isinstance(item, dict):
+                    raise validation_error("Each agent_tag_preset entry must be an object")
+                tag_key = str(item.get("tag") or "").strip().lower().replace(" ", "-")
+                label = str(item.get("label") or "").strip()
+                if not tag_key or not label:
+                    raise validation_error("Each agent_tag_preset requires non-empty 'tag' and 'label'")
+                if tag_key in seen_atags:
+                    raise validation_error(f"Duplicate agent_tag_preset: {tag_key}")
+                seen_atags.add(tag_key)
+                tone = str(item.get("tone") or "blue")
+                if tone not in ("blue", "gold", "orange", "danger", "violet", "green"):
+                    tone = "blue"
+                cleaned_presets.append(
+                    {
+                        "tag": tag_key[:40],
+                        "label": label[:40],
+                        "description": str(item.get("description") or "").strip()[:200],
+                        "tone": tone,
+                    }
+                )
+            updates = {**updates, "agent_tag_presets": cleaned_presets}
+
+        if "card_types" in updates:
+            ctypes = updates["card_types"]
+            if not isinstance(ctypes, list) or len(ctypes) == 0:
+                raise validation_error("card_types must be a non-empty list")
+            cleaned_ctypes: list[dict[str, Any]] = []
+            seen_ckeys: set[str] = set()
+            for item in ctypes:
+                if not isinstance(item, dict):
+                    raise validation_error("Each card_type entry must be an object")
+                ckey = str(item.get("key") or "").strip().lower().replace(" ", "_")
+                label = str(item.get("label") or "").strip()
+                if not ckey or not label:
+                    raise validation_error("Each card_type requires non-empty 'key' and 'label'")
+                if ckey in seen_ckeys:
+                    raise validation_error(f"Duplicate card_type key: {ckey}")
+                seen_ckeys.add(ckey)
+                tone = str(item.get("tone") or "blue")
+                if tone not in ("blue", "gold", "orange", "danger", "violet", "green"):
+                    tone = "blue"
+                cleaned_ctypes.append({"key": ckey[:40], "label": label[:40], "tone": tone})
+            updates = {**updates, "card_types": cleaned_ctypes}
+
         if "policy_tags" in updates:
             ptags = updates["policy_tags"]
             if not isinstance(ptags, list):
@@ -99,30 +185,15 @@ def update_settings(updates: dict[str, Any]) -> dict[str, Any]:
             for item in ptags:
                 if not isinstance(item, dict):
                     raise validation_error("Each policy_tag entry must be an object")
-                tag_key = str(item.get("tag") or "").strip().lower()
+                tag_key = str(item.get("tag") or "").strip().lower().replace(" ", "-")
                 label = str(item.get("label") or "").strip()
-                directive = str(item.get("directive") or "").strip()
                 if not tag_key or not label:
                     raise validation_error("Each policy_tag requires non-empty 'tag' and 'label'")
                 if tag_key in seen_tags:
                     raise validation_error(f"Duplicate policy_tag: {tag_key}")
                 seen_tags.add(tag_key)
-                raw_excl = item.get("exclude_envs") or []
-                if not isinstance(raw_excl, list) or any(e not in ("local", "cloud") for e in raw_excl):
-                    raise validation_error("exclude_envs must be a list containing only 'local' or 'cloud'")
-                tone = str(item.get("tone") or "blue")
-                if tone not in ("blue", "gold", "orange", "danger", "violet", "green"):
-                    tone = "blue"
-                cleaned_ptags.append(
-                    {
-                        "tag": tag_key,
-                        "label": label,
-                        "description": str(item.get("description") or "").strip(),
-                        "exclude_envs": list(dict.fromkeys(raw_excl)),
-                        "directive": directive,
-                        "tone": tone,
-                    }
-                )
+                norm_item = _normalize_policy_tag_item({**item, "tag": tag_key, "label": label})
+                cleaned_ptags.append(norm_item)
             updates = {**updates, "policy_tags": cleaned_ptags}
 
         if "owner_context_profile" in updates:
