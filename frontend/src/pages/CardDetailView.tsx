@@ -6,6 +6,8 @@ import {
   ArrowLeft,
   Bot,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Columns2,
   Copy,
   Download,
@@ -68,6 +70,8 @@ export const CardDetailView: React.FC<{
   const effectiveTypes = cardTypes && cardTypes.length > 0 ? cardTypes : DEFAULT_CARD_TYPES;
   const [card, setCard] = useState<CardDetail | null>(null);
   const [showOwnerCtxPreview, setShowOwnerCtxPreview] = useState(false);
+  const [collapsedOriginal, setCollapsedOriginal] = useState(false);
+  const [collapsedReplies, setCollapsedReplies] = useState<Record<string, boolean>>({});
   const [agents, setAgents] = useState<AgentItem[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -285,14 +289,27 @@ export const CardDetailView: React.FC<{
     }
   };
 
+  const toggleReplyCollapsed = (replyId: string) => {
+    setCollapsedReplies((prev) => ({ ...prev, [replyId]: !prev[replyId] }));
+  };
+
   const renderReplyPanel = (reply: ReplyItem, compact = false) => {
     const isAdopted = card.adopted_reply_id === reply.id;
+    const isCollapsed = Boolean(collapsedReplies[reply.id]);
     const hasSuggestions = Boolean(
       reply.suggested_card_title || reply.suggested_card_type || (reply.suggested_tags && reply.suggested_tags.length > 0),
     );
+    const plainPreview = (reply.content || '')
+      .replace(/```[\s\S]*?```/g, '[代码块]')
+      .replace(/[#>*`_\[\]]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 140);
+
     return (
       <div
         key={reply.id}
+        id={`reply-panel-${reply.id}`}
         className="ak-panel"
         style={{
           padding: 0,
@@ -312,7 +329,19 @@ export const CardDetailView: React.FC<{
             gap: 10,
           }}
         >
-          <div>
+          <div
+            role="button"
+            tabIndex={0}
+            style={{ cursor: 'pointer', flex: '1 1 240px', minWidth: 0 }}
+            title={isCollapsed ? '点击展开回复全文' : '点击折叠回复正文'}
+            onClick={() => toggleReplyCollapsed(reply.id)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                toggleReplyCollapsed(reply.id);
+              }
+            }}
+          >
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
               <span className="ak-badge ak-badge-blue">R{reply.round_num}</span>
               <span className="ak-badge">{REPLY_KIND_LABELS[reply.kind] || reply.kind}</span>
@@ -334,11 +363,21 @@ export const CardDetailView: React.FC<{
               {reply.title || `${reply.agent_name} · ${REPLY_KIND_LABELS[reply.kind] || '回复'}`}
             </div>
             <div className="t-caption" style={{ marginTop: 2 }}>
-              {formatTime(reply.created_at)}
+              {formatTime(reply.created_at)} · {reply.content.length} 字
+              {isCollapsed ? ' · 已折叠' : ''}
             </div>
           </div>
 
           <div className="no-print" style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="ak-btn ak-btn-compact"
+              title={isCollapsed ? '展开回复' : '折叠回复'}
+              onClick={() => toggleReplyCollapsed(reply.id)}
+            >
+              {isCollapsed ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
+              {!isIcon && (isCollapsed ? '展开' : '折叠')}
+            </button>
             <button
               type="button"
               className="ak-btn ak-btn-compact"
@@ -373,90 +412,139 @@ export const CardDetailView: React.FC<{
           </div>
         </div>
 
-        <div style={{ padding: compact ? 14 : 18 }}>
-          {hasSuggestions && (
-            <div
-              className="ak-surface-2 no-print"
+        {isCollapsed ? (
+          <div
+            className="no-print"
+            style={{
+              padding: '10px 16px',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 12,
+              cursor: 'pointer',
+              color: 'var(--ak-ink-light-2)',
+              fontSize: 13,
+            }}
+            onClick={() => toggleReplyCollapsed(reply.id)}
+          >
+            <span
               style={{
-                marginBottom: 14,
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                gap: 10,
-                flexWrap: 'wrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+                flex: 1,
+                minWidth: 0,
               }}
             >
-              <div style={{ fontSize: 13 }}>
-                <Sparkles size={14} style={{ verticalAlign: 'middle', marginRight: 6, color: 'var(--ak-brand-yellow)' }} />
-                <strong>Agent 建议：</strong>
-                {reply.suggested_card_title && <span>标题「{reply.suggested_card_title}」 </span>}
-                {reply.suggested_card_type && (
-                  <span>分类「{resolveCardTypeLabel(reply.suggested_card_type, effectiveTypes)}」 </span>
-                )}
-                {reply.suggested_tags && reply.suggested_tags.length > 0 && (
-                  <span>标签 [{reply.suggested_tags.join(', ')}]</span>
-                )}
-              </div>
-              <button
-                type="button"
-                className="ak-btn ak-btn-compact-primary"
-                onClick={async () => {
-                  await api.applySuggestions(card.id, { reply_id: reply.id });
-                  onNotify('已应用 Agent 建议', 'gold');
-                  await loadAll();
+              {plainPreview || '（空白回复）'}
+              {reply.content.length > 140 ? '…' : ''}
+            </span>
+            <span className="t-caption" style={{ flexShrink: 0, color: 'var(--ak-currency-blue)' }}>
+              点击展开全文
+            </span>
+          </div>
+        ) : (
+          <div style={{ padding: compact ? 14 : 18 }}>
+            {hasSuggestions && (
+              <div
+                className="ak-surface-2 no-print"
+                style={{
+                  marginBottom: 14,
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 10,
+                  flexWrap: 'wrap',
                 }}
               >
-                应用建议
-              </button>
-            </div>
-          )}
-
-          <MarkdownRenderer content={reply.content} />
-
-          {reply.uncertainties.length > 0 && (
-            <div className="ak-panel-deep" style={{ marginTop: 14, borderLeft: '3px solid var(--ak-upgrade-orange)' }}>
-              <div className="t-caption" style={{ color: 'var(--ak-upgrade-orange)', marginBottom: 6 }}>
-                不确定事项
+                <div style={{ fontSize: 13 }}>
+                  <Sparkles size={14} style={{ verticalAlign: 'middle', marginRight: 6, color: 'var(--ak-brand-yellow)' }} />
+                  <strong>Agent 建议：</strong>
+                  {reply.suggested_card_title && <span>标题「{reply.suggested_card_title}」 </span>}
+                  {reply.suggested_card_type && (
+                    <span>分类「{resolveCardTypeLabel(reply.suggested_card_type, effectiveTypes)}」 </span>
+                  )}
+                  {reply.suggested_tags && reply.suggested_tags.length > 0 && (
+                    <span>标签 [{reply.suggested_tags.join(', ')}]</span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="ak-btn ak-btn-compact-primary"
+                  onClick={async () => {
+                    await api.applySuggestions(card.id, { reply_id: reply.id });
+                    onNotify('已应用 Agent 建议', 'gold');
+                    await loadAll();
+                  }}
+                >
+                  应用建议
+                </button>
               </div>
-              <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13 }}>
-                {reply.uncertainties.map((u, i) => (
-                  <li key={i}>{u}</li>
-                ))}
-              </ul>
-            </div>
-          )}
+            )}
 
-          {reply.sources.length > 0 && (
-            <div className="ak-panel-deep" style={{ marginTop: 10 }}>
-              <div className="t-caption" style={{ marginBottom: 6 }}>
-                参考来源
+            <MarkdownRenderer content={reply.content} />
+
+            {reply.uncertainties.length > 0 && (
+              <div className="ak-panel-deep" style={{ marginTop: 14, borderLeft: '3px solid var(--ak-upgrade-orange)' }}>
+                <div className="t-caption" style={{ color: 'var(--ak-upgrade-orange)', marginBottom: 6 }}>
+                  不确定事项
+                </div>
+                <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13 }}>
+                  {reply.uncertainties.map((u, i) => (
+                    <li key={i}>{u}</li>
+                  ))}
+                </ul>
               </div>
-              <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13 }}>
-                {reply.sources.map((s, i) => (
-                  <li key={i} style={{ wordBreak: 'break-all' }}>
-                    {s.startsWith('http') ? (
-                      <a href={s} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--ak-currency-blue)' }}>
-                        {s}
-                      </a>
-                    ) : (
-                      s
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
+            )}
 
-          {reply.attachments.length > 0 && (
-            <div style={{ marginTop: 12, display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-              {reply.attachments.map((a) => (
-                <a key={a.asset_id} href={a.url} download={a.filename} className="ak-badge ak-badge-blue">
-                  <Download size={11} /> {a.filename} {a.reference_kind === 'reused' ? '(复用)' : ''}
-                </a>
-              ))}
-            </div>
-          )}
-        </div>
+            {reply.sources.length > 0 && (
+              <div className="ak-panel-deep" style={{ marginTop: 10 }}>
+                <div className="t-caption" style={{ marginBottom: 6 }}>
+                  参考来源
+                </div>
+                <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13 }}>
+                  {reply.sources.map((s, i) => (
+                    <li key={i} style={{ wordBreak: 'break-all' }}>
+                      {s.startsWith('http') ? (
+                        <a href={s} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--ak-currency-blue)' }}>
+                          {s}
+                        </a>
+                      ) : (
+                        s
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {reply.attachments.length > 0 && (
+              <div style={{ marginTop: 12, display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {reply.attachments.map((a) => (
+                  <a key={a.asset_id} href={a.url} download={a.filename} className="ak-badge ak-badge-blue">
+                    <Download size={11} /> {a.filename} {a.reference_kind === 'reused' ? '(复用)' : ''}
+                  </a>
+                ))}
+              </div>
+            )}
+
+            {reply.content.length > 400 && (
+              <div className="no-print" style={{ marginTop: 14, paddingTop: 10, borderTop: '1px solid var(--ak-hairline)', display: 'flex', justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  className="ak-btn ak-btn-black"
+                  style={{ height: 26, fontSize: 12 }}
+                  onClick={() => {
+                    toggleReplyCollapsed(reply.id);
+                    document.getElementById(`reply-panel-${reply.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                  }}
+                >
+                  <ChevronUp size={13} /> 收起此回复
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
     );
   };
@@ -675,12 +763,22 @@ export const CardDetailView: React.FC<{
                     ))}
                   </select>
                 )}
-                <button type="button" className="ak-btn ak-btn-compact" title="编辑原始内容" onClick={openEditCard}>
+                <button
+                  type="button"
+                  className="ak-btn ak-btn-compact"
+                  title={collapsedOriginal ? '展开需求正文' : '折叠需求正文'}
+                  onClick={() => setCollapsedOriginal((v) => !v)}
+                >
+                  {collapsedOriginal ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
+                  {!isIcon && (collapsedOriginal ? '展开' : '折叠')}
+                </button>
+                <button type="button" className="ak-btn ak-btn-compact" title="编辑原始内容" onClick={() => { setCollapsedOriginal(false); openEditCard(); }}>
                   <Edit3 size={13} /> {!isIcon && '编辑'}
                 </button>
               </div>
             </div>
 
+            {!collapsedOriginal || editingCard ? (
             <div style={{ padding: 18 }}>
               {editingCard ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -840,6 +938,29 @@ export const CardDetailView: React.FC<{
                 </>
               )}
             </div>
+            ) : (
+              <div
+                className="no-print"
+                style={{
+                  padding: '10px 18px',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 12,
+                  cursor: 'pointer',
+                  fontSize: 13,
+                  color: 'var(--ak-ink-light-2)',
+                }}
+                onClick={() => setCollapsedOriginal(false)}
+              >
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0 }}>
+                  {(currentRev?.content || '').replace(/\s+/g, ' ').trim().slice(0, 120) || '（无正文）'}
+                </span>
+                <span className="t-caption" style={{ flexShrink: 0, color: 'var(--ak-currency-blue)' }}>
+                  点击展开需求正文
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Replies & Comparison */}
@@ -849,26 +970,56 @@ export const CardDetailView: React.FC<{
                 <MessageSquare size={15} color="var(--ak-primary)" />
                 <span className="t-label">Agent 回复 ({card.replies.length})</span>
               </div>
-              {card.replies.length >= 2 && (
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <button
-                    type="button"
-                    className="ak-chip"
-                    data-state={!compareMode ? 'selected' : 'unselected'}
-                    title="单栏阅读"
-                    onClick={() => setCompareMode(false)}
-                  >
-                    <Eye size={13} /> {!isIcon && '单栏'}
-                  </button>
-                  <button
-                    type="button"
-                    className="ak-chip"
-                    data-state={compareMode ? 'selected' : 'unselected'}
-                    title="双栏并排对比"
-                    onClick={() => setCompareMode(true)}
-                  >
-                    <Columns2 size={13} /> {!isIcon && '双栏对比'}
-                  </button>
+              {card.replies.length > 0 && (
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                  {(() => {
+                    const visibleIds = compareMode
+                      ? [primaryReply?.id, secondaryReply?.id].filter((id): id is string => Boolean(id))
+                      : primaryReply
+                        ? [primaryReply.id]
+                        : [];
+                    const allCollapsed = visibleIds.length > 0 && visibleIds.every((id) => collapsedReplies[id]);
+                    return (
+                      <button
+                        type="button"
+                        className="ak-chip"
+                        data-state={allCollapsed ? 'selected' : 'unselected'}
+                        title={allCollapsed ? '展开所有回复正文' : '一键折叠所有回复正文'}
+                        onClick={() => {
+                          const nextState: Record<string, boolean> = { ...collapsedReplies };
+                          for (const r of card.replies) {
+                            nextState[r.id] = !allCollapsed;
+                          }
+                          setCollapsedReplies(nextState);
+                        }}
+                      >
+                        {allCollapsed ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
+                        {!isIcon && (allCollapsed ? '展开回复' : '折叠回复')}
+                      </button>
+                    );
+                  })()}
+                  {card.replies.length >= 2 && (
+                    <>
+                      <button
+                        type="button"
+                        className="ak-chip"
+                        data-state={!compareMode ? 'selected' : 'unselected'}
+                        title="单栏阅读"
+                        onClick={() => setCompareMode(false)}
+                      >
+                        <Eye size={13} /> {!isIcon && '单栏'}
+                      </button>
+                      <button
+                        type="button"
+                        className="ak-chip"
+                        data-state={compareMode ? 'selected' : 'unselected'}
+                        title="双栏并排对比"
+                        onClick={() => setCompareMode(true)}
+                      >
+                        <Columns2 size={13} /> {!isIcon && '双栏对比'}
+                      </button>
+                    </>
+                  )}
                 </div>
               )}
             </div>
